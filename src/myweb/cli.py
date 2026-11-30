@@ -21,6 +21,7 @@ from . import (
     check as checking,
     deploy,
     editor as editing,
+    fileitems,
     export as exporting,
     hugo,
     server,
@@ -48,6 +49,7 @@ ERRORS = (
     editing.EditorError,
     talkworking.TalkWorkError,
     artifacting.ArtifactError,
+    fileitems.ItemError,
     vcs.VcsError,
     FileExistsError,
 )
@@ -97,21 +99,59 @@ def _date(ctx, param, value):
 
 @cli.command(no_args_is_help=True)
 @click.argument("taxon")
-@click.argument("title")
+@click.argument("title", metavar="TITLE|FILE")
 @click.option("-t", "--tag", "tags", multiple=True, help="A tag, may repeat.")
 @click.option("-d", "--deadline", callback=_date, help="YYYY-MM-DD, adds a TODO and puts the item in org-agenda.")
 @click.option("-m", "--message", default="", help="Initial body text, eg a whole note.")
-@click.option("--slug", help="Use this slug instead of one made from the title.")
+@click.option("--slug", help="Use this slug instead of one made from the title or file name.")
+@click.option("--title", "title_opt", help="For a FILE: its title.")
+@click.option("--date", "date_opt", callback=_date, help="For a FILE: YYYY-MM-DD, default today.")
+@click.option("--summary", help="For a FILE: a sentence or two for listings and search.")
+@click.option("--author", "authors", multiple=True, help="For a doc: an author, may repeat.")
+@click.option("--audience", type=click.Choice(fileitems.AUDIENCES), help="For a FILE: which targets get it.")
+@click.option("--visibility", type=click.Choice(fileitems.VISIBILITIES), help="For a FILE.")
+@click.option("--access", help="For a FILE: the access realm of a protected item.")
+@click.option("--draft", is_flag=True, help="For a FILE: keep it out of builds without --drafts.")
+@click.option("--group", default="", help="For a FILE: put it in this group, a directory whose settings it takes.")
+@click.option("--no-edit", is_flag=True, help="For a FILE: do not open your editor on its attributes.")
 @pass_config
-def new(cfg: Config, taxon, title, tags, deadline, message, slug):
-    """Create a new draft item in TAXON titled TITLE."""
+def new(cfg: Config, taxon, title, tags, deadline, message, slug, title_opt, date_opt, summary, authors,
+        audience, visibility, access, draft, group, no_edit):
+    """Create a new draft item in TAXON titled TITLE.
+
+    With TAXON artifact or doc the second argument is instead a FILE to
+    add, as an artifact (eg an HTML page) or a doc (eg a PDF) served as
+    it is.  Its attributes, which go in the item's TOML file, are those
+    given by options.  Unless all are, your editor opens on a skeleton of
+    them, blank where unknown.  Save and exit to use what it holds.
+    """
+    if taxon not in authoring.FILE_KINDS:
+        only = {"--title": title_opt, "--date": date_opt, "--summary": summary, "--author": authors,
+                "--audience": audience, "--visibility": visibility, "--access": access,
+                "--draft": draft, "--group": group, "--no-edit": no_edit}
+        if used := [o for o, v in only.items() if v]:
+            fail(click.UsageError(f"{', '.join(used)} only for FILE of {' or '.join(authoring.FILE_KINDS)}"))
+        try:
+            made = authoring.new(cfg, taxon, title, list(tags), deadline, message, slug)
+        except ERRORS as err:
+            fail(err)
+        click.echo(made.bundle.source)
+        if deadline and not made.in_agenda:
+            click.echo("note: Emacs did not answer, " + agenda.instructions(made.bundle.source), err=True)
+        return
+    if deadline or message:
+        fail(click.UsageError("--deadline and --message are not for a FILE"))
+    given = {
+        "title": title_opt, "date": date_opt.isoformat() if date_opt else None, "summary": summary,
+        "tags": list(tags), "authors": list(authors), "audience": audience, "visibility": visibility,
+        "access": access, "draft": draft,
+    }
+    given = {k: v for k, v in given.items() if v not in (None, [], False)}
     try:
-        made = authoring.new(cfg, taxon, title, list(tags), deadline, message, slug)
+        path = authoring.new_file(cfg, taxon, Path(title), given, slug, group, not no_edit)
     except ERRORS as err:
         fail(err)
-    click.echo(made.bundle.source)
-    if deadline and not made.in_agenda:
-        click.echo("note: Emacs did not answer, " + agenda.instructions(made.bundle.source), err=True)
+    click.echo(path)
 
 
 @cli.command(no_args_is_help=True)

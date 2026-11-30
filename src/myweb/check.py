@@ -111,6 +111,7 @@ def check(cfg: Config, bundle: Bundle, target: Target) -> Report:
         log = hugo.build(cfg, plan, stage, drafts=True)
         deploy.sources(target, plan, stage)
         deploy.talk_files(cfg, plan, stage)
+        deploy.doc_files(plan, stage)
         deploy.artifact_files(plan, stage)
     except (hugo.HugoError, deploy.DeployError) as err:
         report.errors.append(f"build failed: {err}")

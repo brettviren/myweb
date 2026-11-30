@@ -181,6 +181,47 @@ group protects a whole tree of artifacts with one password.  A protected
 artifact gets the realm's ~.htaccess~ at its top, which covers its tree.
 Artifacts may not nest.
 
+* Docs
+
+A doc is a document prepared outside myweb (a PDF, say) served like a talk:
+a page at ~docs/<path>/~ with its title, date, authors and summary, a link
+to the file beside it, a ~/docs/~ listing (the ~docs~ menu link), the tags
+taxonomy and search.  It is any directory under ~<site>/docs/~ holding a
+~doc.toml~ and its files:
+
+#+begin_src toml
+title = "Field response"
+date = 2026-11-25
+authors = ["A. Person"]
+summary = "A note on ..."
+tags = ["dune"]
+file = "field-response.pdf"   # linked from the page
+# audience, visibility, access and draft as for any page
+#+end_src
+
+Pages are made in the cache and mounted as ~content/docs~ for each build, as
+for talks, and the files are copied beside them.  Defaults come from
+~[docs]~ of ~myweb.toml~, per group (the top directory when nested) from
+~[docs.group.<name>]~, as for artifacts.  A protected doc's directory gets
+the realm's ~.htaccess~, which covers its files.
+
+* Adding an artifact or a doc
+
+#+begin_example
+myweb new artifact some-new-artifact.html [--title T] [--summary S] [-t TAG]... [--group G]
+myweb new doc paper.pdf [--title T] [--author A]... [--date YYYY-MM-DD] [--summary S] [-t TAG]...
+#+end_example
+
+copies the file into ~artifacts/<slug>/~ or ~docs/<slug>/~ (the slug is
+from the file name, or ~--slug~; ~--group~ nests it under a group) and
+writes its TOML.  Unless every attribute is given by an option, your editor
+(~editor~ of the config, else ~$EDITOR~, else ~$VISUAL~) opens on a skeleton of the TOML
+with every attribute, filled in from the options and blank where unknown.
+Blank values are left out of the result.  A mistake reopens the editor with
+the problem noted; leaving it unchanged then, or exiting with an error,
+adds nothing.  ~--no-edit~ skips the editor.  The new files are not saved
+to the dataset.
+
 * Links to what org does not make
 
 Org resolves ~[[posts/]]~ or ~[[notes]]~ as local files or headings and
@@ -246,6 +287,7 @@ rsync = "hierocles:public_html/"
 #+begin_example
 myweb new posts "A Title" -t tag -d 2026-12-31   # draft, TODO in org-agenda
 myweb new notes "TIL" -m "One-liner note."
+myweb new artifact|doc <file>  # add a file, see "Adding an artifact or a doc"
 myweb edit <item>       # Emacs + background "hugo server" with drafts + browser
 myweb status [-a]       # drafts: deadline, TODO, words, figures, ...
 myweb export [<item>]   # ox-hugo export of stale items

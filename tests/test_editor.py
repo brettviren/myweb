@@ -1,11 +1,11 @@
 import json
 import os
-import stat
 from datetime import date
 
 import pytest
 from click.testing import CliRunner
 
+from conftest import fake_editor
 from myweb import editor, talkwork
 from myweb.cli import cli
 from myweb.config import Config
@@ -33,13 +33,6 @@ def test_description_round_trip(tmp_path):
         "venue": "CM", "keywords": [], "summary": "First line.\n\nSecond."}
     with pytest.raises(talkwork.TalkWorkError):
         talkwork.parse_description("color: blue\n")
-
-
-def fake_editor(tmp_path, script):
-    path = tmp_path / "ed.sh"
-    path.write_text("#!/bin/sh\n" + script + "\n")
-    path.chmod(path.stat().st_mode | stat.S_IEXEC)
-    return str(path)
 
 
 def test_describe_edit(site, tmp_path, monkeypatch):

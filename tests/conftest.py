@@ -1,4 +1,5 @@
 import shutil
+import stat
 import subprocess
 from pathlib import Path
 
@@ -38,6 +39,14 @@ POST = """\
 
 Body of {title}.
 """
+
+
+def fake_editor(tmp_path, script):
+    """An executable running SCRIPT, with the file to edit as $1."""
+    path = tmp_path / "ed.sh"
+    path.write_text("#!/bin/sh\n" + script + "\n")
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return str(path)
 
 
 def git(repo: Path, *args: str) -> str:

@@ -7,7 +7,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import access, artifacts, export, hugo, orgsource, siteindex, talkpages, version as versioning
+from . import access, artifacts, docs, export, hugo, orgsource, siteindex, talkpages, version as versioning
 from .config import Config, Target, xdg_dir
 from .site import bundles
 
@@ -96,6 +96,17 @@ def talk_files(cfg: Config, plan: hugo.Plan, stage: Path) -> list[str]:
         dest = page / src.name
         if not dest.exists() or dest.stat().st_size != src.stat().st_size:
             shutil.copyfile(src, dest)
+    return warnings
+
+
+def doc_files(plan: hugo.Plan, stage: Path) -> list[str]:
+    """Copy each included doc's files beside its page.  Return warnings."""
+    warnings = []
+    for doc in plan.docs:
+        page = stage / doc.url_path
+        if not page.is_dir():
+            raise DeployError(f"doc page {doc.name} not found in {stage}")
+        warnings += docs.copy(doc, page)
     return warnings
 
 
@@ -197,7 +208,7 @@ def build(cfg: Config, target: Target, drafts: bool = False, do_export: bool = T
     stage = stage_dir(target)
     log = hugo.build(cfg, plan, stage, drafts=drafts)
     sources(target, plan, stage)
-    warnings = talk_files(cfg, plan, stage) + artifact_files(plan, stage)
+    warnings = talk_files(cfg, plan, stage) + doc_files(plan, stage) + artifact_files(plan, stage)
     protect(target, plan, stage)
     siteindex.write(target, plan, stage)
     extra_files(target, stage)

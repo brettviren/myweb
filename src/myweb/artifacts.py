@@ -28,20 +28,20 @@ from __future__ import annotations
 
 import json
 import shutil
-import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .access import defaults
+from . import fileitems
+from .config import Config
+from .fileitems import ItemError
 from .orgmeta import Meta
 
 SECTION = "artifacts"
 META = "artifact.toml"
 ENTRY = "index.html"
-DEFAULTS = {"audience": "both", "visibility": "public", "access": "", "draft": False}
 
 
-class ArtifactError(Exception):
+class ArtifactError(ItemError):
     pass
 
 
@@ -70,8 +70,7 @@ class Artifact:
 
     @property
     def group(self) -> str:
-        parts = self.dest.split("/")
-        return parts[0] if len(parts) > 1 else ""
+        return fileitems.group_of(self.dest)
 
 
 def source_dir(site: Path, settings: dict) -> Path:
@@ -83,30 +82,9 @@ def load(root: Path, settings: dict | None = None) -> list[Artifact]:
     """Every artifact under ROOT, newest first."""
     settings = settings or {}
     out = []
-    if not root.is_dir():
-        return out
-    for path in sorted(root.rglob(META)):
-        try:
-            data = tomllib.loads(path.read_text())
-        except (OSError, tomllib.TOMLDecodeError) as err:
-            raise ArtifactError(f"{path}: {err}") from None
-        dest = path.parent.relative_to(root).as_posix()
-        if dest == ".":
-            raise ArtifactError(f"{path}: an artifact needs a directory of its own")
-        art = Artifact(dest, data, path.parent)
-        access = defaults(settings, art.group, DEFAULTS)
-        access.update({k: data[k] for k in DEFAULTS if data.get(k) not in (None, "")})
-        keywords = {
-            "title": str(data.get("title") or dest),
-            "date": str(data.get("date", "")),
-            "hugo_tags": " ".join(data.get("tags") or []),
-            "audience": str(access["audience"]),
-            "visibility": str(access["visibility"]),
-            "draft": "true" if access["draft"] in (True, "true") else "false",
-        }
-        if access["access"]:
-            keywords["access"] = str(access["access"])
-        art.meta = Meta(keywords=keywords)
+    for dest, source, data in fileitems.scan(root, META, ArtifactError):
+        art = Artifact(dest, data, source)
+        art.meta = fileitems.meta(data, dest, settings)
         out.append(art)
     nested = [(a, b) for a in out for b in out if b is not a and b.dest.startswith(a.dest + "/")]
     if nested:
@@ -155,18 +133,22 @@ def write(arts: list[Artifact], where: Path) -> Path:
 def copy(art: Artifact, dest: Path) -> list[str]:
     """Copy the artifact's files, less artifact.toml, into DEST.  Annexed
     files whose content is not on this host are skipped: return warnings."""
-    warnings = []
-    for src in sorted(art.source.rglob("*")):
-        rel = src.relative_to(art.source)
-        if rel.as_posix() == META or src.is_dir():
-            continue
-        if not src.exists():  # a dangling annex symlink
-            warnings.append(f"{art.name}: {rel} content not present (git annex get?)")
-            continue
-        out = dest / rel
-        out.parent.mkdir(parents=True, exist_ok=True)
-        if not out.exists() or out.stat().st_size != src.stat().st_size or out.stat().st_mtime < src.stat().st_mtime:
-            shutil.copyfile(src, out)
-    if not (art.source / art.entry).exists():
-        warnings.append(f"{art.name}: no {art.entry}, the listing links a missing page")
-    return warnings
+    return fileitems.copy(art.name, art.source, META, art.entry, dest)
+
+
+def root(cfg: Config) -> Path:
+    return source_dir(cfg.site, cfg.artifacts)
+
+
+KIND = fileitems.Kind(
+    "artifact", META, "entry",
+    (
+        fileitems.TITLE,
+        fileitems.DATE,
+        fileitems.SUMMARY,
+        fileitems.TAGS,
+        fileitems.Field("entry", "str", f"the file listings link, default {ENTRY}", derived=True),
+        *fileitems.access_fields(),
+    ),
+    root,
+)
