@@ -250,6 +250,68 @@ the problem noted; leaving it unchanged then, or exiting with an error,
 adds nothing.  ~--no-edit~ skips the editor.  The new files are not saved
 to the dataset.
 
+* Syncing ~/keep with other hosts
+
+~myweb sync~ keeps ~~/keep~ (the superdataset and its subdatasets) in step
+with copies of it on other hosts, the /peers/, so that talks and the rest
+can be started and edited on any of them.  It needs only git, git-annex and
+ssh, not myweb or datalad, on a peer.
+
+#+begin_src toml
+# ~/.config/myweb/config.toml on haiku
+[sync]
+# root = "~/keep"          # the superdataset
+# content = true           # annexed files too, else only history
+# on_conflict = "abort"    # or "ours" or "theirs", see below
+# datasets = []            # only these, eg ["talks"]; "." is the top
+
+[sync.peer.hokum]
+url = "hokum:keep"         # any git URL of its ~/keep
+# datasets = ["talks"]     # and content, annex_shell: per peer
+# annex_shell = "~/.local/bin/git-annex-shell"   # if ssh does not find it
+#+end_src
+
+#+begin_example
+myweb sync                 # with every configured peer
+myweb sync hokum           # with one, by name
+myweb sync haiku:keep      # one-off, by URL
+myweb sync -d talks --pull # only take in talks
+myweb sync -n              # only say what would happen
+myweb sync --clone hokum:keep     # on a host without ~/keep
+myweb setup systemd --sync        # nightly, then: systemctl --user enable --now myweb-sync.timer
+#+end_example
+
+For each peer and dataset, the subdatasets first and the top last, it:
+
+1. saves local changes (~datalad save~, else git), so new talks and their
+   PDFs go along; ~--no-save~ leaves them;
+2. has ~git annex sync --content~ merge the peer's branch and git-annex
+   branch into ours, and push ours to the peer's ~synced/<branch>~,
+   which the peer merges when it syncs in turn, so it never has files
+   changed under it; and copy annexed content that either end lacks.
+
+So a change reaches a peer on the next sync /at either end/: sync on the
+host where you worked to send it and take in what is there; the nightly
+timer on each host does the rest.  The top is last so its pointers to the
+subdatasets then merge as fast-forwards.
+
+A merge that conflicts (both ends edited the same lines) is undone, so
+nothing is left half merged, and is reported with its files and the exit
+status 1.  Resolve it by hand in that dataset (~git annex sync <peer>~,
+fix, commit), or sync with ~--on-conflict ours|theirs~, which merges taking
+that side where they differ.  A peer that can not be reached, ssh and git
+being told never to ask for a password when not at a terminal, is
+reported and the others go on.  A dataset on no branch is reported;
+one not installed here is skipped, ~--clone~ installs it.
+
+On a new host: install git, git-annex and myweb, then
+~myweb sync --clone hokum:keep~ makes ~~/keep~ from hokum's, subdatasets
+on their branches, and gets the content.  It says what to add to the
+config to keep syncing.  Each peer needs to be able to ssh to the other
+without asking; ~~/.ssh/config~ names the hosts.  If ssh's PATH on a peer
+lacks git-annex, content does not move and ~sync~ warns: set its
+~annex_shell~.  Only one sync runs at a time.
+
 * Links to what org does not make
 
 Org resolves ~[[posts/]]~ or ~[[notes]]~ as local files or headings and
@@ -327,6 +389,7 @@ myweb deploy <target>...|-a  # build, then to dest, rsync and/or git push
 myweb version [-u]      # show/update version.txt stamps
 myweb search ...        # passes to the configured search (orgface search)
 myweb setup systemd|cron|git [-T target] [--print]
+myweb sync [peer|url]... [-d dataset] [--pull|--push] [-n]  # see "Syncing"
 #+end_example
 
 * Version stamps

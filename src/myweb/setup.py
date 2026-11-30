@@ -1,4 +1,5 @@
-"""Arrange for "myweb deploy" to run unattended: systemd, cron or git hook.
+"""Arrange for "myweb deploy", or "myweb sync", to run unattended: systemd,
+cron or git hook (not for sync).
 
 Each method makes text from the running myweb's own command so the
 installed job runs the same program.
@@ -17,6 +18,8 @@ from pathlib import Path
 from .config import Config
 
 MARK = "# myweb-managed"
+#: What a sync job is called where a deploy job has its target's name.
+SYNC = "@sync"
 
 
 @dataclass
@@ -110,6 +113,46 @@ cd {shlex.quote(str(cfg.site))} || exit 0
 nohup flock -n .git/myweb-deploy.lock {deploy_command(target)} >> .git/myweb-deploy.log 2>&1 &
 """
     return [Unit(hooks / name, body) for name in ("post-commit", "post-merge", "post-receive")]
+
+
+def sync_command() -> str:
+    return shlex.join([*myweb_command(), "sync", "--quiet"])
+
+
+def sync_systemd(cfg: Config, when: str, unitdir: Path) -> list[Unit]:
+    """A service and a timer syncing with the configured peers.  The delay
+    keeps the hosts of a mesh from all trying each other at once."""
+    service = f"""\
+{MARK}
+[Unit]
+Description=Sync {cfg.sync.get("root", "~/keep")} with its peers
+
+[Service]
+Type=oneshot
+# Unattended jobs need to find git, git-annex and ssh as you do.  ssh must
+# get in without asking: a key without a passphrase, or SSH_AUTH_SOCK here.
+Environment=PATH={os.environ.get("PATH", "")}
+ExecStart={sync_command()}
+"""
+    timer = f"""\
+{MARK}
+[Unit]
+Description=Periodically sync with peers
+
+[Timer]
+OnCalendar={when}
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+"""
+    return [Unit(unitdir / "myweb-sync.service", service), Unit(unitdir / "myweb-sync.timer", timer)]
+
+
+def sync_cron_line(when: str) -> str:
+    path = shlex.quote(os.environ.get("PATH", ""))
+    return f"{when} PATH={path} {sync_command()} >/dev/null 2>&1 {MARK} {SYNC}"
 
 
 def write(units: list[Unit], force: bool = False) -> list[Path]:

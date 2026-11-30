@@ -32,4 +32,5 @@ testpaths = ["tests"]
 markers = [
     "emacs: needs Emacs with ox-hugo (deselect with -m 'not emacs')",
     "hugo: needs hugo (deselect with -m 'not hugo')",
+    "annex: needs git-annex (deselect with -m 'not annex')",
 ]

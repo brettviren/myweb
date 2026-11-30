@@ -124,6 +124,8 @@ class Config:
     artifacts: dict = field(default_factory=dict)
     #: The [docs] settings, likewise.
     docs: dict = field(default_factory=dict)
+    #: The [sync] settings of the site, then the user: see sync.py.
+    sync: dict = field(default_factory=dict)
     publish_targets: list[str] = field(default_factory=lambda: ["local"])
     taxa: dict[str, Taxon] = field(default_factory=dict)
     targets: dict[str, Target] = field(default_factory=dict)
@@ -226,9 +228,12 @@ def methods(target: Target) -> list[str]:
 
 
 def load(
-    path: Path | None = None, site: Path | None = None, env: dict | None = None
+    path: Path | None = None, site: Path | None = None, env: dict | None = None, need_site: bool = True
 ) -> Config:
-    """Load configuration from the layers, last wins: user file, site file, env, args."""
+    """Load configuration from the layers, last wins: user file, site file, env, args.
+
+    A site without a myweb.toml is an error unless NEED_SITE is false, as
+    when "myweb sync --clone" is about to fetch it: then it has no taxa."""
     env = os.environ if env is None else env
     path = path or user_config_path()
     user = _read_toml(path) if path.exists() else {}
@@ -237,9 +242,12 @@ def load(
     site = site or expand(user.get("site", "~/keep/web"))
     site = site.resolve()
     site_file = site / SITE_CONFIG
-    if not site_file.exists():
+    if site_file.exists():
+        sitecfg = _read_toml(site_file)
+    elif need_site:
         raise ConfigError(f"no {SITE_CONFIG} in site {site}")
-    sitecfg = _read_toml(site_file)
+    else:
+        sitecfg = {}
 
     # The user file may override any taxon or target field of the site.
     merged = _merge(sitecfg, {k: user[k] for k in ("taxon", "target") if k in user})
@@ -267,6 +275,7 @@ def load(
     cfg.talks = _merge(sitecfg.get("talks", {}), talks)
     cfg.artifacts = _merge(sitecfg.get("artifacts", {}), user.get("artifacts", {}))
     cfg.docs = _merge(sitecfg.get("docs", {}), user.get("docs", {}))
+    cfg.sync = _merge(sitecfg.get("sync", {}), user.get("sync", {}))
     cfg.talks_source = expand(env.get("MYWEB_TALKS_SOURCE") or talks.get("source", cfg.talks_source))
     cfg.talks_dest = expand(env.get("MYWEB_TALKS_DEST") or talks.get("dest", cfg.talks_dest))
     cfg.publish_targets = list(

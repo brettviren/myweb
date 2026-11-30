@@ -30,6 +30,7 @@ from . import (
     site as sites,
     siteindex,
     status as statusing,
+    sync as syncing,
     talkpages,
     talks as talking,
     talkwork as talkworking,
@@ -49,6 +50,7 @@ ERRORS = (
     talkpages.TalkError,
     editing.EditorError,
     itemediting.ItemEditError,
+    syncing.SyncError,
     talkworking.TalkWorkError,
     artifacting.ArtifactError,
     fileitems.ItemError,
@@ -85,7 +87,8 @@ def cli(ctx: click.Context, config_path: Path | None, site: Path | None) -> None
     myweb.toml.
     """
     try:
-        ctx.obj = load(config_path, site)
+        # Syncing may be about to fetch the site, so does not need it.
+        ctx.obj = load(config_path, site, need_site=ctx.invoked_subcommand != "sync")
     except ConfigError as err:
         fail(err)
 
@@ -405,21 +408,129 @@ def search(cfg: Config, args):
     sys.exit(subprocess.call([*cfg.search, *args]))
 
 
+def _sync_report(peer: syncing.Peer, res: syncing.Result, quiet: bool) -> None:
+    where = res.dataset or "peer"
+    bits = []
+    if res.saved:
+        bits.append("saved")
+    if res.pulled:
+        bits.append(f"merged {res.pulled} commit{'s' * (res.pulled != 1)}")
+    bits += res.notes
+    if res.conflicts:
+        what = ", ".join(res.conflicts)
+        bits.append(f"conflicts in {what}, " + ("resolved by taking a side" if res.resolved else "merge undone, resolve by hand or use --on-conflict"))
+    if res.ok and not bits:
+        bits.append("up to date")
+    line = f"  {where:<12} {'; '.join(bits)}"
+    if res.error:
+        click.secho(f"{line}{'; ' if bits else ''}FAILED {res.error}", fg="red", err=True)
+    elif res.conflicts and not res.resolved:
+        click.secho(line, fg="red", err=True)
+    elif not quiet or res.saved or res.pulled:
+        click.echo(line)
+    for warning in res.warnings:
+        click.secho(f"  {where:<12} warning: {warning}", fg="yellow", err=True)
+
+
+@cli.command("sync")
+@click.argument("peers", nargs=-1)
+@click.option("--content/--no-content", default=None, help="Exchange annexed file content, not only history.  Default yes.")
+@click.option("-d", "--dataset", "datasets", multiple=True, help='Only this dataset, eg talks, "." for the top; may repeat.')
+@click.option("--pull", "pull_only", is_flag=True, help="Only take in what the peers have.")
+@click.option("--push", "push_only", is_flag=True, help="Only send what we have.")
+@click.option("--save/--no-save", default=None, help="First save local changes.  Default yes.")
+@click.option("--on-conflict", type=click.Choice(syncing.CONFLICT_POLICIES),
+              help="For a merge that conflicts: abort it (default), or take our side or theirs.")
+@click.option("--clone", is_flag=True, help="First make the datasets we lack from the peer's.")
+@click.option("-n", "--dry-run", is_flag=True, help="Only say what would be done.")
+@click.option("-q", "--quiet", is_flag=True, help="Say only what changed or failed.")
+@pass_config
+def sync_(cfg: Config, peers, content, datasets, pull_only, push_only, save, on_conflict, clone, dry_run, quiet):
+    """Sync the ~/keep datasets with PEERS, in both directions.
+
+    A PEER is the name of a [sync.peer.<name>] of the configuration, or a
+    git URL of its copy of ~/keep, eg haiku:keep, as a one-off.  With none,
+    sync with every configured peer.  Each dataset, subdatasets first, has
+    its changes saved, then git-annex merges the peer's history into ours,
+    sends ours to its synced/<branch> branch, which it merges when it syncs
+    in turn, and copies annexed content missing at either end.  A merge
+    that conflicts is undone and reported unless --on-conflict says
+    otherwise.  On a host without ~/keep, "myweb sync --clone haiku:keep".
+    """
+    try:
+        st = syncing.settings(cfg)
+        chosen = syncing.choose_peers(st, list(peers))
+        opts = syncing.Options(
+            content=content, save=save, on_conflict=on_conflict, datasets=list(datasets), clone=clone,
+            direction="pull" if pull_only and not push_only else "push" if push_only and not pull_only else "both",
+            dry_run=dry_run,
+        )
+        failed = 0
+        shown = None
+        with syncing.lock():
+            for peer, res in syncing.sync(st, chosen, opts):
+                if peer is not shown:
+                    click.echo(f"{peer.name} ({peer.url})")
+                    shown = peer
+                _sync_report(peer, res, quiet)
+                failed += not res.ok
+    except ERRORS as err:
+        fail(err)
+    if failed:
+        fail(f"{failed} of the syncs failed")
+    if clone and not dry_run and not cfg.sync.get("peer"):
+        click.echo("note: to sync again add the peer to ~/.config/myweb/config.toml:\n"
+                   + "".join(f'  [sync.peer.{p.name}]\n  url = "{p.url}"\n' for p in chosen))
+
+
+def _setup_sync(method, when, just_print, force, unitdir, cfg: Config) -> None:
+    try:
+        if method == "git":
+            raise ConfigError("sync runs by systemd or cron, not git hooks")
+        if method == "cron":
+            line = setting.sync_cron_line(when or "17 3 * * *")
+            if just_print:
+                click.echo(line)
+            else:
+                setting.install_cron(line, setting.SYNC)
+                click.echo(f"installed in crontab: {line}")
+            return
+        units = setting.sync_systemd(cfg, when or "*-*-* 03:00", unitdir)
+        if just_print:
+            for unit in units:
+                click.echo(f"### {unit.path}\n{unit.text}")
+            return
+        for path in setting.write(units, force=force):
+            click.echo(f"wrote {path}")
+        click.echo("enable with: systemctl --user daemon-reload && systemctl --user enable --now myweb-sync.timer")
+    except ERRORS as err:
+        fail(err)
+    except OSError as err:
+        fail(f"{err} (use --print to see what to install)")
+
+
 @cli.command(no_args_is_help=True)
 @click.argument("method", type=click.Choice(["systemd", "cron", "git"]))
 @click.option("-T", "--target", "target_name", default="local", show_default=True)
-@click.option("-w", "--when", help="systemd OnCalendar or cron schedule.  Default hourly.")
+@click.option("--sync", "for_sync", is_flag=True, help="Set up the sync with peers, instead of a deploy, by systemd or cron.")
+@click.option("-w", "--when", help="systemd OnCalendar or cron schedule.  Default hourly, nightly for --sync.")
 @click.option("-p", "--print", "just_print", is_flag=True, help="Print what would be installed.")
 @click.option("-f", "--force", is_flag=True, help="Overwrite files not made by myweb.")
 @click.option("--unitdir", type=click.Path(file_okay=False, path_type=Path), default=Path("~/.config/systemd/user").expanduser(), show_default=True)
 @pass_config
-def setup(cfg: Config, method, target_name, when, just_print, force, unitdir):
+def setup(cfg: Config, method, target_name, for_sync, when, just_print, force, unitdir):
     """Arrange for "myweb deploy TARGET" to run by systemd, cron or git hook.
 
     systemd: a user service, a timer and a path unit that fires when the
     site's branch moves.  cron: a crontab line.  git: post-commit,
     post-merge and post-receive hooks in the site repository.
+
+    With --sync, "myweb sync" is what runs, nightly by default, as a
+    systemd timer or in the crontab.
     """
+    if for_sync:
+        _setup_sync(method, when, just_print, force, unitdir, cfg)
+        return
     try:
         cfg.target(target_name)
         if method == "cron":
