@@ -18,11 +18,14 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date
+import tomllib
+from datetime import date, datetime
 from pathlib import Path
 
 from . import talks as talking
+from . import tomlwrite
 from .config import expand
+from .fileitems import AUDIENCES, VISIBILITIES
 
 TALK = "talk.json"
 ORG_TITLE = re.compile(r"^#\+title:\s*(.+)$", re.I | re.M)
@@ -51,16 +54,22 @@ def talk_dirs(dest: Path) -> list[Path]:
     return sorted(p.parent for p in dest.glob(f"*/[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]/*/{TALK}"))
 
 
-def find(dest: Path, spec: str) -> Path:
-    """A talk by its place (group/YYYY/MM/DD/topic), its topic or a path."""
+def matches(dest: Path, spec: str) -> list[Path]:
+    """The talks SPEC names: a path, a place (group/YYYY/MM/DD/topic), the
+    end of one or a topic."""
     path = Path(spec).expanduser()
     if path.is_file():
         path = path.parent
     if path.is_dir() and (path / TALK).exists():
-        return path.resolve()
+        return [path.resolve()]
     if (dest / spec / TALK).exists():
-        return dest / spec
-    hits = [d for d in talk_dirs(dest) if d.name == spec or d.relative_to(dest).as_posix().endswith("/" + spec)]
+        return [dest / spec]
+    return [d for d in talk_dirs(dest) if d.name == spec or d.relative_to(dest).as_posix().endswith("/" + spec)]
+
+
+def find(dest: Path, spec: str) -> Path:
+    """A talk by its place (group/YYYY/MM/DD/topic), its topic or a path."""
+    hits = matches(dest, spec)
     if not hits:
         raise TalkWorkError(f"no talk {spec!r} in {dest}")
     if len(hits) > 1:
@@ -302,3 +311,82 @@ def changes(talk: Path, fields: dict) -> dict:
     """Those of FIELDS that differ from the talk's."""
     data = read(talk)
     return {k: v for k, v in fields.items() if (data.get(k) or type(v)()) != v}
+
+
+#: The attributes people set, shown in metadata text even if talk.json lacks
+#: them.  Others in talk.json are shown too, most made by myweb.
+LISTS = ("authors", "keywords", "notes")
+SETTABLE = ("group", "date", "topic", "series", "title", "subtitle", "short_title", "authors", "venue",
+            "event_url", "summary", "keywords", "notes", "audience", "visibility", "access", "draft")
+METADATA_HELP = """\
+# Metadata of the talk {place}, all of talk.json.  Save and exit to apply.
+# Exit the editor with an error, or save unchanged after an error, to give up.
+# Deleting an attribute removes it.  Blank ones talk.json lacks are not added.
+# audience is both, personal or work; visibility is public, unlisted or protected.
+# Changing group, date or topic does not move the talk's directory.
+# Most of the rest is made by myweb (see "myweb talks refresh") and best left.
+
+"""
+
+
+def _blank(val) -> bool:
+    return val in ("", [], {}, False, None)
+
+
+def metadata_text(talk: Path, dest: Path) -> str:
+    """talk.json of TALK as TOML to edit, with every attribute of SETTABLE."""
+    data = read(talk)
+    for key in SETTABLE:
+        data.setdefault(key, [] if key in LISTS else False if key == "draft" else "")
+    place = talk.resolve().relative_to(dest.resolve()).as_posix()
+    return METADATA_HELP.format(place=place) + tomlwrite.dumps(data)
+
+
+def _plain(val):
+    """VAL with the dates tomllib makes as the ISO strings talk.json has."""
+    if isinstance(val, (date, datetime)):
+        return val.isoformat()
+    if isinstance(val, list):
+        return [_plain(v) for v in val]
+    if isinstance(val, dict):
+        return {k: _plain(v) for k, v in val.items()}
+    return val
+
+
+def parse_metadata(talk: Path, text: str) -> dict:
+    """The talk.json that TEXT, edited metadata_text, makes of TALK's."""
+    try:
+        new = _plain(tomllib.loads(text))
+    except tomllib.TOMLDecodeError as err:
+        raise TalkWorkError(f"not TOML: {err}") from None
+    for key in SETTABLE:
+        if key not in new:
+            continue
+        val = new[key]
+        want = list if key in LISTS else bool if key == "draft" else str
+        if not isinstance(val, want) or (want is list and not all(isinstance(v, str) for v in val)):
+            raise TalkWorkError(f"{key} must be {'a list of strings' if want is list else 'true or false' if want is bool else 'a string'}")
+    for key, choices in (("audience", AUDIENCES), ("visibility", VISIBILITIES)):
+        if new.get(key) and new[key] not in choices:
+            raise TalkWorkError(f"{key} must be one of {', '.join(choices)}")
+    if new.get("date"):
+        try:
+            date.fromisoformat(new["date"])
+        except ValueError:
+            raise TalkWorkError("date must be YYYY-MM-DD") from None
+    old = read(talk)
+    # Order as in talk.json; of what it lacked only the not blank is new.
+    out = {k: new[k] for k in old if k in new}
+    out.update({k: v for k, v in new.items() if k not in old and not _blank(v)})
+    return out
+
+
+def set_metadata(dest: Path, talk: Path, data: dict) -> list[str]:
+    """Write DATA as TALK's talk.json, and what describe sets in its review
+    too.  Return where written, none if nothing changed."""
+    old = read(talk)
+    if data == old:
+        return []
+    write(talk, data)
+    described = {k: data[k] for k in DESCRIBED if k in data and data[k] != old.get(k)}
+    return describe(dest, talk, **described) if described else [str(talk / TALK)]

@@ -19,6 +19,8 @@ from . import emacs
 from .config import Config
 
 DEFAULT = ["vi"]
+#: Marks the lines that tell the user what is wrong with what they saved.
+ERROR_MARK = "# ERROR: "
 
 
 class EditorError(Exception):
@@ -91,3 +93,29 @@ def edit_text(cfg: Config, text: str, suffix: str = ".txt") -> str | None:
         run(wait_command(cfg), path)
         out = path.read_text()
     return None if out == text else out
+
+
+def without_errors(text: str) -> str:
+    return "".join(l for l in text.splitlines(keepends=True) if not l.startswith(ERROR_MARK))
+
+
+def with_error(text: str, err: Exception) -> str:
+    return f"{ERROR_MARK}{err}\n{ERROR_MARK}Fix it, or save without change to give up.\n" + without_errors(text)
+
+
+def edit_valid(cfg: Config, text: str, parse, errors: tuple[type[Exception], ...], suffix: str = ".toml"):
+    """Let the user edit TEXT, a comment-friendly format, until PARSE
+    accepts it, and return what PARSE returns.  Each time PARSE raises one
+    of ERRORS, the editor opens again with the problem noted in comments.
+    Saving without change is accepting TEXT, unless it names a problem, then
+    it is giving up."""
+    while True:
+        out = edit_text(cfg, text, suffix)
+        if out is None:
+            if text.startswith(ERROR_MARK):
+                raise EditorError("gave up, nothing changed")
+            out = text
+        try:
+            return parse(out)
+        except errors as err:
+            text = with_error(out, err)

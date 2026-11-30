@@ -4,7 +4,7 @@ import pytest
 from click.testing import CliRunner
 
 from conftest import add_post, fake_editor, have_hugo, have_ox_hugo
-from myweb import artifacts, authoring, deploy, docs, fileitems, hugo
+from myweb import artifacts, authoring, deploy, docs, editor, fileitems, hugo
 from myweb.cli import cli
 
 
@@ -27,7 +27,7 @@ def made(path):
 
 def test_skeleton_has_every_attribute_and_parses_back():
     kind = docs.KIND
-    text = fileitems.skeleton(kind, {"title": "T", "authors": ["A", "B"], "date": "2026-11-30", "file": "x.pdf"}, "x.pdf")
+    text = fileitems.skeleton(kind, {"title": "T", "authors": ["A", "B"], "date": "2026-11-30", "file": "x.pdf"}, "New.")
     data = tomllib.loads(text)
     assert set(data) == {f.key for f in kind.fields}
     assert data["title"] == "T" and data["authors"] == ["A", "B"] and str(data["date"]) == "2026-11-30"
@@ -99,7 +99,7 @@ def test_edit_again_after_a_mistake(run, site, tmp_path):
     page.write_text("x")
     count = tmp_path / "count"
     script = (f'echo >> {count}; if [ "$(wc -l < {count})" = 1 ]; then sed -i \'s/^visibility = .*/visibility = "secret"/\' "$1"; '
-              f'else grep -c "^{fileitems.ERROR_MARK}" "$1" >> {tmp_path}/errors; sed -i \'/^# ERROR/d; s/^visibility = .*/visibility = "unlisted"/\' "$1"; fi')
+              f'else grep -c "^{editor.ERROR_MARK}" "$1" >> {tmp_path}/errors; sed -i \'/^# ERROR/d; s/^visibility = .*/visibility = "unlisted"/\' "$1"; fi')
     out = run("artifact", str(page), edit=script)
     assert out.exit_code == 0, out.output
     assert (tmp_path / "errors").read_text().strip() == "2"

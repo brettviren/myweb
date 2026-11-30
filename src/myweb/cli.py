@@ -24,6 +24,7 @@ from . import (
     fileitems,
     export as exporting,
     hugo,
+    itemedit as itemediting,
     server,
     setup as setting,
     site as sites,
@@ -47,6 +48,7 @@ ERRORS = (
     talking.TalksError,
     talkpages.TalkError,
     editing.EditorError,
+    itemediting.ItemEditError,
     talkworking.TalkWorkError,
     artifacting.ArtifactError,
     fileitems.ItemError,
@@ -156,31 +158,54 @@ def new(cfg: Config, taxon, title, tags, deadline, message, slug, title_opt, dat
 
 @cli.command(no_args_is_help=True)
 @click.argument("item")
+@click.option("-t", "--taxon", help="Look only in this taxon, needed if ITEM is in several.")
+@click.option("-w", "--what", default=itemediting.METADATA, show_default=True,
+              help="What of ITEM to edit: its metadata, or a path or glob relative to its directory.")
 @click.option("--no-browser", is_flag=True, help="Do not open a browser.")
 @pass_config
-def edit(cfg: Config, item, no_browser):
-    """Edit ITEM with a drafts-included hugo server previewing it.
+def edit(cfg: Config, item, taxon, what, no_browser):
+    """Edit ITEM, its metadata or one of its files.
 
-    ITEM is a slug, taxon/slug or a path.  The editor is "editor" of the
-    config, else $EDITOR, else $VISUAL.  If that is emacsclient, the item
-    opens in the running Emacs and re-exports on each save; any other
-    editor is waited for, then the item is exported.
+    ITEM is the slug of an item of a taxon of the site, the topic of a talk,
+    or the path of an artifact or a doc (any of them may start with its
+    taxon, or the end of a path will do), or a path in the item.  If more
+    than one taxon has such an item, say which with -t.
+
+    The metadata of a talk, an artifact or a doc is its talk.json,
+    artifact.toml or doc.toml, shown as TOML with every attribute, and
+    checked when saved.  An org item's metadata is in its org source, so
+    that is what is edited.  Otherwise edit the files WHAT names, in the
+    item's directory, eg '*.org' or index.html.
+
+    The editor is "editor" of the config, else $EDITOR, else $VISUAL.  An
+    org item is previewed by a drafts-included hugo server.  If the editor
+    is emacsclient, the source opens in the running Emacs and re-exports on
+    each save; any other editor is waited for, then the item is exported.
     """
     try:
-        bundle = sites.find(cfg, item)
-        url = server.ensure(cfg) + bundle.url_path
+        found = itemediting.find(cfg, item, taxon)
+        if what == itemediting.METADATA and found.bundle is None:
+            where = itemediting.edit_metadata(cfg, found)
+            click.echo("wrote " + ", ".join(where) if where else "unchanged")
+            return
+        files = itemediting.paths(found, what)
+        preview = found.bundle is not None and found.bundle.source in files
+        if preview:
+            url = server.ensure(cfg) + found.bundle.url_path
     except ERRORS as err:
         fail(err)
-    click.echo(url)
-    if not no_browser:
-        subprocess.Popen([cfg.browser, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if preview:
+        click.echo(url)
+        if not no_browser:
+            subprocess.Popen([cfg.browser, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        live, note = editing.open_live(cfg, bundle.source)
-        if note:
-            click.echo(f"note: {note}", err=True)
-        if not live and not note:
-            for done in exporting.export(cfg, [bundle]):
-                click.echo(f"exported {done.name}")
+        for path in files:
+            live, note = editing.open_live(cfg, path)
+            if note:
+                click.echo(f"note: {note}", err=True)
+            if preview and path == found.bundle.source and not live and not note:
+                for done in exporting.export(cfg, [found.bundle]):
+                    click.echo(f"exported {done.name}")
     except ERRORS as err:
         fail(err)
 

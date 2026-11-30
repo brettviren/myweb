@@ -76,21 +76,6 @@ def new(
 FILE_KINDS: dict[str, Kind] = {k.name: k for k in (artifacts.KIND, docs.KIND)}
 
 
-def _edit_attributes(cfg: Config, kind: Kind, text: str, file: str) -> dict:
-    """Let the user edit the skeleton TEXT until it is valid.  Saving
-    without change is taken as done, unless TEXT says what is wrong."""
-    while True:
-        out = editing.edit_text(cfg, text, ".toml")
-        if out is None:
-            if text.startswith(fileitems.ERROR_MARK):
-                raise ItemError("gave up, nothing added")
-            out = text
-        try:
-            return fileitems.parse(kind, out, file)
-        except ItemError as err:
-            text = fileitems.with_error(out, err)
-
-
 def new_file(
     cfg: Config,
     kind_name: str,
@@ -117,7 +102,9 @@ def new_file(
     values.setdefault(kind.main, file.name)
     values.setdefault("date", (today or date.today()).isoformat())
     if edit and any(f.key not in given and not f.derived for f in kind.fields):
-        values = _edit_attributes(cfg, kind, fileitems.skeleton(kind, values, file.name), file.name)
+        values = editing.edit_valid(
+            cfg, fileitems.skeleton(kind, values, f"New {kind.name} {file.name}."),
+            lambda text: fileitems.parse(kind, text, file.name), (ItemError,))
         # The derived attributes are the file's, whatever the edit left.
         values.setdefault(kind.main, file.name)
     return fileitems.add(kind, path, file, values)

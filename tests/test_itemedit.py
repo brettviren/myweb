@@ -1,0 +1,173 @@
+import json
+import tomllib
+from datetime import date
+
+import pytest
+from click.testing import CliRunner
+
+from conftest import add_post, fake_editor
+from myweb import artifacts, docs, itemedit, talkwork, tomlwrite
+from myweb.cli import cli
+from myweb.config import load
+
+
+def test_tomlwrite_round_trip():
+    data = {
+        "a": 1, "b": 1.5, "c": True, "d": "q\"uote\\ \n é", "e": ["x", "y"], "f": [], "g": {},
+        "when": date(2026, 1, 2), "odd key": "v",
+        "t": {"x": 1, "u": {"y": [1, 2]}},
+        "rows": [{"n": 1}, {"n": 2, "sub": {"z": "z"}}],
+        "last": "after the tables in the source, before them in the text",
+    }
+    assert tomllib.loads(tomlwrite.dumps(data)) == data
+    assert tomlwrite.dumps({"k": None, "j": 1}) == "j = 1\n"
+
+
+@pytest.fixture
+def world(site, tmp_path, monkeypatch):
+    """A site with a post, a talk, an artifact and a doc, and a runner of
+    "myweb edit" whose editor is a script run on each file."""
+    keep = tmp_path / "keep"
+    talk = talkwork.new(keep, "dune", "Geometry", when=date(2026, 1, 2), setupfile=str(tmp_path / "x"))
+    conf = tmp_path / "config.toml"
+    conf.write_text(f'site = "{site}"\n[talks]\ndest = "{keep}"\n')
+    add_post(load(conf, site), "geometry")  # the name of the talk too
+    (site / "content/posts/geometry/fig.svg").write_text("<svg/>")
+    art = site / "artifacts/field"
+    art.mkdir(parents=True)
+    (art / "artifact.toml").write_text('title = "Field"\ncustom = "kept"\n')
+    (art / "index.html").write_text("<html/>")
+    (art / "js").mkdir()
+    (art / "js/app.js").write_text("1")
+    (art / "js/lib.js").write_text("2")
+    doc = site / "docs/dune/paper"
+    doc.mkdir(parents=True)
+    (doc / "doc.toml").write_text('title = "Paper"\nfile = "paper.pdf"\n')
+    (doc / "paper.pdf").write_text("%PDF")
+    seen = tmp_path / "seen"
+
+    def run(*args, script=None):
+        monkeypatch.setenv("EDITOR", fake_editor(tmp_path, script or f'echo "$1" >> {seen}'))
+        return CliRunner().invoke(cli, ["-c", str(conf), "edit", *args])
+
+    run.talk, run.art, run.doc, run.seen, run.site = talk, art, doc, seen, site
+    return run
+
+
+def test_collisions_need_a_taxon(world):
+    out = world("geometry", "--no-browser")
+    assert out.exit_code == 1 and "several taxa: posts/geometry, talks/dune/2026/01/02/geometry" in out.output
+    assert "-t TAXON" in out.output
+    for taxon in ("talks", "talk"):
+        out = world("geometry", "-t", taxon)
+        assert out.exit_code == 0 and out.output.strip() == "unchanged", out.output
+    assert world("geometry", "-t", "nonesuch").exit_code == 1
+
+
+@pytest.mark.parametrize("name, taxon", [
+    ("dune/2026/01/02/geometry", "talks"), ("talks/dune/2026/01/02/geometry", "talks"),
+    ("field", "artifacts"), ("artifacts/field", "artifacts"), ("paper", "docs"), ("dune/paper", "docs"),
+    ("docs/dune/paper", "docs"),
+])
+def test_find_by_name(world, name, taxon):
+    assert itemedit.find(load(world.site.parent / "config.toml", world.site), name).taxon == taxon
+
+
+def test_find_by_path(world, tmp_path):
+    cfg = load(tmp_path / "config.toml", world.site)
+    assert itemedit.find(cfg, str(world.art / "js/app.js")).name == "artifacts/field"
+    assert itemedit.find(cfg, str(world.talk / "talk.json")).taxon == "talks"
+    assert itemedit.find(cfg, str(world.doc)).name == "docs/dune/paper"
+    assert itemedit.find(cfg, str(world.site / "content/posts/geometry")).name == "posts/geometry"
+
+
+def test_talk_metadata(world):
+    # Everything of talk.json is there, and what it lacks.
+    shown = world.seen.parent / "shown"
+    out = world("geometry", "-t", "talks", script=f'cp "$1" {shown}')
+    assert out.exit_code == 0 and "unchanged" in out.output
+    data = tomllib.loads(shown.read_text())
+    assert set(talkwork.read(world.talk)) <= set(data) and data["visibility"] == "" and data["draft"] is True
+
+    edit = r"""sed -i 's/^summary = .*/summary = "Edited."/; s/^visibility = .*/visibility = "protected"/; s/^access = .*/access = "edg"/; /^series/d; s/^draft = .*/draft = false/; s/^keywords = .*/keywords = ["a", "b"]/; s/^date = .*/date = 2026-01-03/' "$1" """
+    out = world("geometry", "-t", "talks", script=edit)
+    assert out.exit_code == 0 and out.output.startswith("wrote"), out.output
+    new = talkwork.read(world.talk)
+    assert new["summary"] == "Edited." and new["visibility"] == "protected" and new["access"] == "edg"
+    assert new["keywords"] == ["a", "b"] and new["date"] == "2026-01-03" and new["draft"] is False
+    assert "series" not in new and "audience" not in new  # deleted, and blank so not added
+    assert list(new)[:3] == ["group", "date", "date_source"]  # order kept
+
+
+def test_talk_metadata_mistake_edits_again(world):
+    n = world.seen.parent / "n"
+    script = (f'echo >> {n}; if [ "$(wc -l < {n})" = 1 ]; then sed -i \'s/^visibility = .*/visibility = "secret"/\' "$1"; '
+              f'else sed -i \'/^# ERROR/d; s/^visibility = .*/visibility = "unlisted"/\' "$1"; fi')
+    out = world("geometry", "-t", "talks", script=script)
+    assert out.exit_code == 0, out.output
+    assert talkwork.read(world.talk)["visibility"] == "unlisted"
+    for bad in ('^date = .*/date = "soon"', '^authors = .*/authors = "me"', '^pages = .*/pages = '):
+        before = talkwork.read(world.talk)
+        out = world("geometry", "-t", "talks", script=f"sed -i 's/{bad}/' \"$1\"")  # saved bad, then unchanged: give up
+        assert out.exit_code == 1 and "gave up" in out.output, bad
+        assert talkwork.read(world.talk) == before
+
+
+def test_talk_metadata_reaches_the_review(world, tmp_path):
+    """As "talks describe", editing the described fields also sets the
+    review of a migrated talk, so migrating again keeps them."""
+    from myweb import talks
+    data = talkwork.read(world.talk)
+    data["origin"] = "dune/geometry"
+    talkwork.write(world.talk, data)
+    state = talks.State(tmp_path / "keep")
+    inv = state.load()
+    inv["talks"]["dune/geometry"] = {"dest": "dune/2026/01/02/geometry"}
+    state.save(inv)
+    out = world("geometry", "-t", "talks", script="sed -i 's/^venue = .*/venue = \"CM\"/; s/^pages = .*/pages = 9/' \"$1\"")
+    assert out.exit_code == 0, out.output
+    assert talkwork.read(world.talk)["venue"] == "CM" and talkwork.read(world.talk)["pages"] == 9
+    review = state.review("dune/geometry")
+    assert review["venue"] == "CM" and "pages" not in review
+
+
+def test_artifact_and_doc_metadata(world):
+    out = world("field", script=r"""sed -i 's/^summary = .*/summary = "Plots."/; s/^tags = .*/tags = ["dune"]/' "$1" """)
+    assert out.exit_code == 0 and out.output.startswith("wrote"), out.output
+    data = tomllib.loads((world.art / artifacts.META).read_text())
+    assert data == {"title": "Field", "summary": "Plots.", "tags": ["dune"], "custom": "kept"}
+
+    shown = world.seen.parent / "shown"
+    assert world("paper", script=f'cp "$1" {shown}').output.strip() == "unchanged"
+    assert set(tomllib.loads(shown.read_text())) == {f.key for f in docs.KIND.fields}
+    bad = world("paper", script="sed -i 's/^file = .*/file = \"gone.pdf\"/' \"$1\"")
+    assert bad.exit_code == 1 and "gave up" in bad.output
+    assert tomllib.loads((world.doc / docs.META).read_text())["file"] == "paper.pdf"
+
+
+def test_what_paths_and_globs(world):
+    out = world("field", "-w", "js/*.js")
+    assert out.exit_code == 0
+    assert [l.rsplit("/", 2)[-2:] for l in world.seen.read_text().split()] == [["js", "app.js"], ["js", "lib.js"]]
+    world.seen.unlink()
+    assert world("field", "-w", "index.html").exit_code == 0
+    assert world.seen.read_text().strip() == str(world.art / "index.html")
+    world.seen.unlink()
+    assert world("geometry", "-t", "talks", "-w", "*.org").exit_code == 0
+    assert world.seen.read_text().strip() == str(world.talk / "geometry.org")
+    world.seen.unlink()
+    assert world("geometry", "-t", "posts", "-w", "*.svg").exit_code == 0  # no preview of a figure
+    assert world.seen.read_text().strip().endswith("posts/geometry/fig.svg")
+
+    out = world("field", "-w", "*.css")
+    assert out.exit_code == 1 and "no file '*.css'" in out.output and "index.html" in out.output
+    for what in ("../x", "/etc/passwd"):
+        assert "relative" in world("field", "-w", what).output
+
+
+def test_org_metadata_is_the_source(world):
+    cfg = load(world.site.parent / "config.toml", world.site)
+    item = itemedit.find(cfg, "geometry", "posts")
+    assert itemedit.paths(item, "metadata") == [item.bundle.source]
+    with pytest.raises(itemedit.ItemEditError):
+        itemedit.edit_metadata(cfg, item)

@@ -205,6 +205,34 @@ for talks, and the files are copied beside them.  Defaults come from
 ~[docs.group.<name>]~, as for artifacts.  A protected doc's directory gets
 the realm's ~.htaccess~, which covers its files.
 
+* Editing
+
+#+begin_example
+myweb edit phlex-gdml-geometry              # a talk: its talk.json, as TOML
+myweb edit field-study -w index.html        # a file of an artifact
+myweb edit geometry -t talks -w '*.org'     # a talk's org source
+#+end_example
+
+~myweb edit ITEM~ finds ITEM among every taxon of the site and the talks,
+artifacts and docs: the slug of a bundle, the topic of a talk, or the path
+of an artifact or doc below its root, or the end of it, optionally starting
+with the taxon, or a path inside the item.  A name in several taxa is
+refused until ~-t TAXON~ says which (~talk~, ~artifact~ and ~doc~ do for
+the plurals).
+
+~-w WHAT~ says what of the item to edit.  The default, ~metadata~, is for a
+talk, artifact or doc its ~talk.json~, ~artifact.toml~ or ~doc.toml~ shown as
+TOML with every attribute, blank where unset, in your editor (the one of
+"Adding an artifact or a doc").  It is checked on saving, and a mistake
+reopens the editor with the problem noted.  Deleting an attribute removes
+it, a blank one the file lacked is not added, and what ~talks describe~
+sets is set in the talk's review too.  An org bundle keeps its metadata in the
+keywords of its source, so that is what its ~metadata~ is: it is previewed by a
+~hugo server~ with drafts, and exported after.
+
+Any other WHAT is a path or glob relative to the item's directory (its
+bundle, talk, artifact or doc directory) and every file it matches is opened.
+
 * Adding an artifact or a doc
 
 #+begin_example
@@ -288,7 +316,7 @@ rsync = "hierocles:public_html/"
 myweb new posts "A Title" -t tag -d 2026-12-31   # draft, TODO in org-agenda
 myweb new notes "TIL" -m "One-liner note."
 myweb new artifact|doc <file>  # add a file, see "Adding an artifact or a doc"
-myweb edit <item>       # Emacs + background "hugo server" with drafts + browser
+myweb edit <item> [-t taxon] [-w metadata|path|glob]  # see "Editing"
 myweb status [-a]       # drafts: deadline, TODO, words, figures, ...
 myweb export [<item>]   # ox-hugo export of stale items
 myweb ids <item>|-a [-n] [--commit]  # slug CUSTOM_ID for every headline

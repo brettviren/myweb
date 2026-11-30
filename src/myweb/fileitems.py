@@ -12,7 +12,6 @@ user edits that and the result, less blank values, is the TOML.
 
 from __future__ import annotations
 
-import json
 import shutil
 import tomllib
 from dataclasses import dataclass
@@ -20,6 +19,7 @@ from datetime import date
 from pathlib import Path
 from typing import Callable
 
+from . import tomlwrite
 from .access import defaults
 from .config import Config
 from .orgmeta import Meta
@@ -27,8 +27,6 @@ from .orgmeta import Meta
 AUDIENCES = ("both", "personal", "work")
 VISIBILITIES = ("public", "unlisted", "protected")
 DEFAULTS = {"audience": "both", "visibility": "public", "access": "", "draft": False}
-#: Marks the lines that tell the user what is wrong with what they saved.
-ERROR_MARK = "# ERROR: "
 
 
 class ItemError(Exception):
@@ -145,13 +143,14 @@ def _literal(field: Field, value) -> str:
         return "[]" if field.type == "list" else '""'
     if field.type == "date":
         return str(value)
-    return json.dumps(list(value) if field.type == "list" else value, ensure_ascii=False)
+    return tomlwrite.value(value)
 
 
-def skeleton(kind: Kind, values: dict, file: str) -> str:
-    """TOML text with every attribute of KIND, blank where VALUES lacks it."""
+def skeleton(kind: Kind, values: dict, heading: str) -> str:
+    """TOML text with every attribute of KIND, blank where VALUES lacks it,
+    under the comment HEADING."""
     lines = [
-        f"# New {kind.name} {file}.  Fill in what you know, then save and exit.",
+        f"# {heading}  Fill in what you know, then save and exit.",
         "# Blank values are left out.  Exit the editor with an error to give up.",
         "",
     ]
@@ -192,8 +191,9 @@ def _clean(field: Field, value):
     return value or None
 
 
-def check(kind: Kind, data: dict, file: str) -> dict:
-    """The attributes of KIND in DATA, validated and with blanks dropped."""
+def check(kind: Kind, data: dict, file: str | None = None) -> dict:
+    """The attributes of KIND in DATA, validated and with blanks dropped.
+    If FILE is given, the main attribute may only name it."""
     known = {f.key: f for f in kind.fields}
     unknown = sorted(set(data) - set(known))
     if unknown:
@@ -202,12 +202,12 @@ def check(kind: Kind, data: dict, file: str) -> dict:
     for field in kind.fields:
         if field.key in data and (value := _clean(field, data[field.key])) is not None:
             out[field.key] = value
-    if out.get(kind.main, file) != file:
+    if file is not None and out.get(kind.main, file) != file:
         raise ItemError(f"{kind.main} must be {file}, the file that is added")
     return out
 
 
-def parse(kind: Kind, text: str, file: str) -> dict:
+def parse(kind: Kind, text: str, file: str | None = None) -> dict:
     """The attributes of KIND from skeleton TEXT as edited."""
     try:
         data = tomllib.loads(text)
@@ -223,14 +223,6 @@ def toml(kind: Kind, values: dict) -> str:
         if field.key in values:
             lines.append(f"{field.key} = {_literal(field, values[field.key])}")
     return "\n".join(lines) + "\n"
-
-
-def without_errors(text: str) -> str:
-    return "".join(l for l in text.splitlines(keepends=True) if not l.startswith(ERROR_MARK))
-
-
-def with_error(text: str, err: Exception) -> str:
-    return f"{ERROR_MARK}{err}\n{ERROR_MARK}Fix it, or save without change to give up.\n" + without_errors(text)
 
 
 def destination(kind: Kind, root: Path, slug: str, group: str = "") -> Path:
