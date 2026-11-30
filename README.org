@@ -406,6 +406,16 @@ the stamps.
 Emacs commands) and may override any ~[taxon.X]~ or ~[target.X]~ field of the
 site's ~myweb.toml~.  ~MYWEB_SITE~, ~MYWEB_HUGO~ and ~MYWEB_CONFIG~ override.
 
+One config file can be shared by every host.  Beside it, ~config-<host>.toml~,
+where ~<host>~ is the short name of the host it is read on (the part of
+~hostname~ before a dot, or ~MYWEB_HOST~), is read if it exists and
+overrides it: a table in it is merged into the same table of the shared
+file, any other value replaces the shared one.  So ~config-haiku.toml~ holds
+only what differs on haiku, eg its ~[emacs]~ socket or a ~[target.work]~
+that is a local ~dest~ there but an ~rsync~ elsewhere.  ~myweb sync~ never
+syncs with the peer named as the host (or by ~[sync] self~), so the shared
+file can list every host as a peer.
+
 ~myweb edit~, ~talks edit~ and ~talks describe -e~ run ~editor~ of the
 config, else ~$EDITOR~, else ~$VISUAL~, and wait for it; ~edit~ then exports
 the item.  An editor that is ~emacsclient~ instead gets the item in the

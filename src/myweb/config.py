@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import socket
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -101,6 +102,8 @@ class Target:
 @dataclass
 class Config:
     site: Path
+    #: This host's short name, which selects config-<host>.toml.
+    host: str = ""
     hugo: list[str] = field(default_factory=lambda: list(DEFAULT_HUGO))
     emacs: str = "emacs"
     emacs_load_path: list[Path] = field(default_factory=list)
@@ -149,6 +152,17 @@ class Config:
             raise ConfigError(
                 f"unknown target {name!r}, known: {', '.join(self.targets)}"
             ) from None
+
+
+def host_name(env: dict | None = None) -> str:
+    """This host's short name, or MYWEB_HOST."""
+    env = os.environ if env is None else env
+    return (env.get("MYWEB_HOST") or socket.gethostname()).split(".")[0]
+
+
+def host_config_path(path: Path, host: str) -> Path:
+    """Where the override of the user file PATH for HOST is."""
+    return path.with_name(f"config-{host}.toml")
 
 
 def user_config_path() -> Path:
@@ -232,11 +246,19 @@ def load(
 ) -> Config:
     """Load configuration from the layers, last wins: user file, site file, env, args.
 
+    The user file may be overridden for one host by config-<host>.toml
+    beside it, <host> being the short name of this host (or MYWEB_HOST).
+    Its tables are merged into the user file's, its other values replace.
+
     A site without a myweb.toml is an error unless NEED_SITE is false, as
     when "myweb sync --clone" is about to fetch it: then it has no taxa."""
     env = os.environ if env is None else env
     path = path or user_config_path()
+    host = host_name(env)
     user = _read_toml(path) if path.exists() else {}
+    override = host_config_path(path, host)
+    if override.exists():
+        user = _merge(user, _read_toml(override))
 
     site = site or (expand(env["MYWEB_SITE"]) if env.get("MYWEB_SITE") else None)
     site = site or expand(user.get("site", "~/keep/web"))
@@ -252,7 +274,7 @@ def load(
     # The user file may override any taxon or target field of the site.
     merged = _merge(sitecfg, {k: user[k] for k in ("taxon", "target") if k in user})
 
-    cfg = Config(site=site)
+    cfg = Config(site=site, host=host)
     if env.get("MYWEB_HUGO"):
         cfg.hugo = _command(env["MYWEB_HUGO"])
     elif "hugo" in user:

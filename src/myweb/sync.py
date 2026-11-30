@@ -69,6 +69,8 @@ class Peer:
 @dataclass
 class Settings:
     root: Path = field(default_factory=lambda: expand("~/keep"))
+    #: The name this host goes by among peers, which are never synced with.
+    me: str = ""
     content: bool = True
     save: bool = True
     on_conflict: str = "abort"
@@ -130,6 +132,7 @@ def settings(cfg: Config) -> Settings:
 
         [sync]
         root = "~/keep"          # the superdataset
+        self = "hokum"           # what peers call this host, default its host name
         content = true           # exchange annexed content, not just history
         save = true              # first save local changes
         on_conflict = "abort"    # or "ours" or "theirs", for a merge that conflicts
@@ -142,7 +145,7 @@ def settings(cfg: Config) -> Settings:
         annex_shell = "~/.local/bin/git-annex-shell"
     """
     raw = cfg.sync
-    st = Settings()
+    st = Settings(me=str(raw.get("self") or cfg.host))
     if "root" in raw:
         st.root = expand(raw["root"])
     if "content" in raw:
@@ -186,20 +189,26 @@ def peer_name(url: str) -> str:
 
 def choose_peers(st: Settings, specs: list[str]) -> list[Peer]:
     """The peers to sync with: those named (a name of a configured peer,
-    else a URL), else all the configured."""
+    else a URL), else all the configured but this host, so one config can
+    list every host's peers.  Naming this host is an error."""
     if not specs:
-        if not st.peers:
-            raise ConfigError("no peers: give a URL such as haiku:keep, or configure [sync.peer.<name>] url = ...")
-        return list(st.peers.values())
+        others = [p for p in st.peers.values() if p.name != st.me]
+        if not others:
+            raise ConfigError("no peers: give a URL such as haiku:keep, or configure [sync.peer.<name>] url = ..."
+                              + (f" ({st.me} is this host)" if st.me in st.peers else ""))
+        return others
     out = []
     for spec in specs:
         if spec in st.peers:
-            out.append(st.peers[spec])
+            peer = st.peers[spec]
         elif is_url(spec):
             url = _url(spec)
-            out.append(Peer(peer_name(url), url))
+            peer = Peer(peer_name(url), url)
         else:
             raise ConfigError(f"unknown peer {spec!r}, configured: {', '.join(st.peers) or 'none'}; or give a URL")
+        if st.me and peer.name == st.me:
+            raise ConfigError(f"peer {peer.name} is this host")
+        out.append(peer)
     return out
 
 
