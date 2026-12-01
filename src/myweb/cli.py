@@ -19,6 +19,7 @@ from . import (
     artifacts as artifacting,
     authoring,
     check as checking,
+    commit as committing,
     deploy,
     editor as editing,
     fileitems,
@@ -272,34 +273,78 @@ def edit(cfg: Config, item, taxon, domain, what, no_browser):
         fail(err)
 
 
+STATUS_COLUMNS = ("FLAGS", "DEADLINE", "TODO", "WORDS", "FIGS", "CHANGED", "AUDIENCE", "ITEM", "TITLE")
+STATUS_FORMAT = "{:5} {:10} {:5} {:>6} {:>4} {:10} {:8} {:{width}}  {}"
+
+
 @cli.command()
-@click.option("-t", "--tag", help="Only items with this tag.")
+@click.option("-t", "--tag", help="Only items with this tag (a talk's keyword).")
 @click.option("-x", "--taxon", "taxa", multiple=True,
               help="Only items of this taxon (a taxon of the site, talks, artifacts or docs), may repeat.")
 @click.option("-a", "--all", "every", is_flag=True, help="All items, not only drafts.")
+@click.option("-u", "--uncommitted", is_flag=True, help="Only items with files not committed, drafts or not.")
 @pass_config
-def status(cfg: Config, tag, taxa, every):
+def status(cfg: Config, tag, taxa, every, uncommitted):
     """List draft items of every taxon with their deadline, size and state.
 
-    The columns are: flags (D draft, S org export stale), deadline, TODO
-    state, words and figures of the org source, last change, audience, the
-    item's name (as "myweb edit" takes it) and visibility if not public,
-    and its title.
+    FLAGS are D for a draft, S for an org item whose export is stale and U
+    for an item with files not committed ("myweb commit" commits them).
+    WORDS and FIGS count its org source.  CHANGED is the date of its newest
+    file.  ITEM is its name as "myweb edit" and "myweb commit" take it,
+    with its visibility if not public.
     """
     try:
-        rows = statusing.rows(cfg, list(taxa) or None, tag, drafts_only=not every)
+        rows = statusing.rows(cfg, list(taxa) or None, tag, drafts_only=not (every or uncommitted))
     except ERRORS as err:
         fail(err)
-    for r in rows:
-        flags = ("D" if r.draft else "-") + ("S" if r.stale else "-")
+    if uncommitted:
+        rows = [r for r in rows if r.uncommitted]
+    names = [r.name + ("" if r.visibility == "public" else f" [{r.visibility}]") for r in rows]
+    width = max(map(len, names), default=0)
+    if rows:
+        click.echo(STATUS_FORMAT.format(*STATUS_COLUMNS, width=width))
+    for r, name in zip(rows, names):
+        flags = ("D" if r.draft else "-") + ("S" if r.stale else "-") + ("U" if r.uncommitted else "-")
         due = r.deadline.isoformat() if r.deadline else "-"
-        vis = "" if r.visibility == "public" else f" [{r.visibility}]"
-        click.echo(
-            f"{flags} {due:10} {r.todo or '-':5} {r.words:6}w {r.figures:2}f "
-            f"{r.modified:%Y-%m-%d} {r.audience:8} {r.name}{vis}  {r.title}"
-        )
+        click.echo(STATUS_FORMAT.format(flags, due, r.todo or "-", r.words, r.figures, f"{r.modified:%Y-%m-%d}",
+                                        r.audience, name, r.title, width=width))
     if not rows:
-        click.echo("no drafts" if not every else "no items", err=True)
+        click.echo("no uncommitted items" if uncommitted else "no drafts" if not every else "no items", err=True)
+
+
+@cli.command()
+@click.argument("items", nargs=-1)
+@click.option("-a", "--all", "every", is_flag=True,
+              help="Commit every change of the site and talks datasets, not only of ITEMS.")
+@click.option("-t", "--taxon", help="Look for ITEMS only in this taxon.")
+@click.option("-D", "--domain", default=None, help="Look for ITEMS only in this domain.")
+@click.option("-m", "--message", default="", help="The commit message, default one naming the items.")
+@click.option("-n", "--dry-run", is_flag=True, help="Only list the files that would be committed.")
+@pass_config
+def commit(cfg: Config, items, every, taxon, domain, message, dry_run):
+    """Commit the uncommitted files of ITEMS, or with -a, of everything.
+
+    ITEMS are named as for "myweb edit".  Only the files in their
+    directories are committed: one commit in each dataset holding any of
+    them, the site's or the talks', with datalad save if it is a dataset.
+    "myweb status -u" lists the items with files not committed.
+    """
+    if bool(items) == every:
+        fail(click.UsageError("name ITEMS or give --all, not both" if every else "name ITEMS or give --all"))
+    try:
+        found = None if every else [itemediting.find(cfg, i, taxon, domain) for i in items]
+        plans = committing.plan(cfg, found)
+        if not plans:
+            click.echo("nothing to commit")
+            return
+        for p in plans:
+            click.echo(f"{p.repo}: {len(p.files)} file{'s' * (len(p.files) != 1)}")
+            for f in p.files:
+                click.echo(f"  {f.relative_to(p.repo)}")
+            if not dry_run:
+                click.echo(f"  committed: {committing.commit(p, message)}")
+    except ERRORS as err:
+        fail(err)
 
 
 @cli.command()

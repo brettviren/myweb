@@ -8,11 +8,11 @@ artifact or a doc has none.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 
-from . import artifacts, docs, itemedit, orgmeta, talkpages, talkwork
+from . import artifacts, docs, itemedit, orgmeta, talkpages, talkwork, vcs
 from .config import Config
 from .site import bundles
 
@@ -32,6 +32,8 @@ class Row:
     modified: datetime
     #: An ox-hugo export missing or older than its source.
     stale: bool = False
+    #: Its files not committed: changed, new or deleted.
+    uncommitted: list[Path] = field(default_factory=list)
 
 
 def _modified(path: Path) -> datetime:
@@ -84,5 +86,8 @@ def rows(
     chosen = {itemedit.canonical(cfg, t) for t in taxa or []}
     out = [row for row, tags in _items(cfg, chosen)
            if (row.draft or not drafts_only) and (not tag or tag in tags)]
+    changes = vcs.Changes()
+    for row in out:
+        row.uncommitted = changes.under(row.path)
     out.sort(key=lambda r: (r.deadline or date.max, r.modified))
     return out

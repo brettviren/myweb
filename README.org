@@ -256,6 +256,22 @@ the problem noted; leaving it unchanged then, or exiting with an error,
 adds nothing.  ~--no-edit~ skips the editor.  The new files are not saved
 to the dataset.
 
+* Status and committing
+
+~myweb status~ lists the draft items of every taxon, talks, artifacts and
+docs included, under column titles.  Its FLAGS are ~D~ for a draft, ~S~
+for an org item whose ox-hugo export is stale and ~U~ for an item with
+files not committed (changed, new or deleted, less those git ignores).
+~-a~ lists every item, ~-u~ only those with uncommitted files.
+
+~myweb commit ITEM...~ commits only the uncommitted files in the
+directories of the ITEMs (named as for ~myweb edit~, with ~-t~ and ~-D~),
+one commit in each dataset holding any of them: the site's or the
+talks'.  ~-a~ instead commits every change of both datasets.  Each is a
+~datalad save~ in a dataset, else a git commit; ~-m~ gives the message,
+default one naming the items, and ~-n~ only lists the files.  ~myweb
+sync~ also saves everything first, so this is for a commit of its own.
+
 * Syncing ~/keep with other hosts
 
 ~myweb sync~ keeps ~~/keep~ (the superdataset and its subdatasets) in step
@@ -391,9 +407,11 @@ rsync = "hierocles:public_html/"
 #+begin_example
 myweb new posts "A Title" -t tag -d 2026-12-31   # draft, TODO in org-agenda
 myweb new notes "TIL" -m "One-liner note."
+myweb new talk "Title" -D <domain>               # org-beamer source and draft talk.json
 myweb new artifact|doc <file>  # add a file, see "Adding an artifact or a doc"
-myweb edit <item> [-t taxon] [-w metadata|path|glob]  # see "Editing"
-myweb status [-a] [-x TAXON]  # drafts of every taxon, talks too: deadline, TODO, words, ...
+myweb edit <item> [-t taxon] [-D domain] [-w metadata|source|path|glob]  # see "Editing"
+myweb status [-a|-u] [-x TAXON]  # drafts of every taxon, talks too: flags, deadline, TODO, words, ...
+myweb commit <item>... | -a [-m MSG] [-n]  # commit the items' uncommitted files, or everything
 myweb export [<item>]   # ox-hugo export of stale items
 myweb ids <item>|-a [-n] [--commit]  # slug CUSTOM_ID for every headline
 myweb check <item>      # export, build to a check stage, link check; .check.txt
