@@ -134,12 +134,14 @@ Access: a talk's ~audience~, ~visibility~ and ~access~ come from its
 ~[talks.group.<name>]~), and are handled as for articles.  ~migrate
 --redo~ keeps them.
 
-Working on talks in the dataset (TALK is ~group/YYYY/MM/DD/topic~, its topic
-alone if unique, or a path):
+Working on talks in the dataset (TALK is ~domain/YYYY/MM/DD/slug~, its slug
+alone if unique, or a path).  The /domain/ is what ~talk.json~, the ~groups~
+taxonomy and ~[talks.group.<name>]~ call the talk's group, and the /slug/ its
+topic:
 
 #+begin_example
-myweb talks new <group> "Title" [-t topic] [-d YYYY-MM-DD]  # org-beamer + draft talk.json
-myweb talks edit TALK
+myweb new talk "Title" -D <domain> [--slug S] [--date YYYY-MM-DD] [-t KW]...  # org-beamer + draft talk.json
+myweb edit TALK -w source                       # its org source; default -w metadata, its talk.json
 myweb talks refresh TALK [--publish] [--save]   # talk.json from org title and PDF
 myweb talks describe TALK -e | [-s SUMMARY|-] [--title T] [-k KW]... [--venue V] [--save]
 myweb talks pull TALK [--from DIR] [--save]     # changes made in the old tree since
@@ -210,7 +212,8 @@ the realm's ~.htaccess~, which covers its files.
 #+begin_example
 myweb edit phlex-gdml-geometry              # a talk: its talk.json, as TOML
 myweb edit field-study -w index.html        # a file of an artifact
-myweb edit geometry -t talks -w '*.org'     # a talk's org source
+myweb edit geometry -t talks -w source      # a talk's org source
+myweb edit geometry -D dune -w '*.png'      # files of the item geometry in domain dune
 #+end_example
 
 ~myweb edit ITEM~ finds ITEM among every taxon of the site and the talks,
@@ -218,7 +221,8 @@ artifacts and docs: the slug of a bundle, the topic of a talk, or the path
 of an artifact or doc below its root, or the end of it, optionally starting
 with the taxon, or a path inside the item.  A name in several taxa is
 refused until ~-t TAXON~ says which (~talk~, ~artifact~ and ~doc~ do for
-the plurals).
+the plurals), or ~-D DOMAIN~, the top directory of a talk or of a nested
+artifact or doc, narrows it.
 
 ~-w WHAT~ says what of the item to edit.  The default, ~metadata~, is for a
 talk, artifact or doc its ~talk.json~, ~artifact.toml~ or ~doc.toml~ shown as
@@ -230,18 +234,20 @@ sets is set in the talk's review too.  An org bundle keeps its metadata in the
 keywords of its source, so that is what its ~metadata~ is: it is previewed by a
 ~hugo server~ with drafts, and exported after.
 
-Any other WHAT is a path or glob relative to the item's directory (its
+~source~ is the item's main file: the org source of an org item or a talk, an
+artifact's entry or a doc's file.  Any other WHAT is a path or glob relative to the item's directory (its
 bundle, talk, artifact or doc directory) and every file it matches is opened.
 
 * Adding an artifact or a doc
 
 #+begin_example
-myweb new artifact some-new-artifact.html [--title T] [--summary S] [-t TAG]... [--group G]
+myweb new artifact some-new-artifact.html [--title T] [--summary S] [-t TAG]... [-D DOMAIN]
 myweb new doc paper.pdf [--title T] [--author A]... [--date YYYY-MM-DD] [--summary S] [-t TAG]...
 #+end_example
 
 copies the file into ~artifacts/<slug>/~ or ~docs/<slug>/~ (the slug is
-from the file name, or ~--slug~; ~--group~ nests it under a group) and
+from the file name, or ~--slug~; ~--domain~ nests it under a domain, the
+group whose settings it takes) and
 writes its TOML.  Unless every attribute is given by an option, your editor
 (~editor~ of the config, else ~$EDITOR~, else ~$VISUAL~) opens on a skeleton of the TOML
 with every attribute, filled in from the options and blank where unknown.
@@ -416,7 +422,7 @@ that is a local ~dest~ there but an ~rsync~ elsewhere.  ~myweb sync~ never
 syncs with the peer named as the host (or by ~[sync] self~), so the shared
 file can list every host as a peer.
 
-~myweb edit~, ~talks edit~ and ~talks describe -e~ run ~editor~ of the
+~myweb new~, ~myweb edit~ and ~talks describe -e~ run ~editor~ of the
 config, else ~$EDITOR~, else ~$VISUAL~, and wait for it; ~edit~ then exports
 the item.  An editor that is ~emacsclient~ instead gets the item in the
 running Emacs, re-exported on each save (below).

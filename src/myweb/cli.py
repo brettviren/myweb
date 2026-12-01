@@ -102,83 +102,142 @@ def _date(ctx, param, value):
         raise click.BadParameter("give a date as YYYY-MM-DD") from None
 
 
+FILE_KINDS = tuple(authoring.FILE_KINDS)
+#: The kinds of item each option of "myweb new" is for, if not all.
+NEW_ONLY = {
+    "--deadline": ("bundle",),
+    "--message": ("bundle",),
+    "--title": FILE_KINDS,
+    "--summary": (*FILE_KINDS, "talk"),
+    "--author": ("doc", "talk"),
+    "--audience": (*FILE_KINDS, "talk"),
+    "--visibility": (*FILE_KINDS, "talk"),
+    "--access": (*FILE_KINDS, "talk"),
+    "--draft": FILE_KINDS,
+    "--domain": (*FILE_KINDS, "talk"),
+    "--no-edit": (*FILE_KINDS, "talk"),
+}
+
+
+def _open(cfg: Config, path: Path) -> None:
+    """Edit PATH with the user's editor, live in a running Emacs if it is one."""
+    _, note = editing.open_live(cfg, path)
+    if note:
+        click.echo(f"note: {note}, edit {path} yourself", err=True)
+
+
 @cli.command(no_args_is_help=True)
 @click.argument("taxon")
 @click.argument("title", metavar="TITLE|FILE")
-@click.option("-t", "--tag", "tags", multiple=True, help="A tag, may repeat.")
-@click.option("-d", "--deadline", callback=_date, help="YYYY-MM-DD, adds a TODO and puts the item in org-agenda.")
-@click.option("-m", "--message", default="", help="Initial body text, eg a whole note.")
-@click.option("--slug", help="Use this slug instead of one made from the title or file name.")
-@click.option("--title", "title_opt", help="For a FILE: its title.")
-@click.option("--date", "date_opt", callback=_date, help="For a FILE: YYYY-MM-DD, default today.")
-@click.option("--summary", help="For a FILE: a sentence or two for listings and search.")
-@click.option("--author", "authors", multiple=True, help="For a doc: an author, may repeat.")
-@click.option("--audience", type=click.Choice(fileitems.AUDIENCES), help="For a FILE: which targets get it.")
-@click.option("--visibility", type=click.Choice(fileitems.VISIBILITIES), help="For a FILE.")
-@click.option("--access", help="For a FILE: the access realm of a protected item.")
-@click.option("--draft", is_flag=True, help="For a FILE: keep it out of builds without --drafts.")
-@click.option("--group", default="", help="For a FILE: put it in this group, a directory whose settings it takes.")
-@click.option("--no-edit", is_flag=True, help="For a FILE: do not open your editor on its attributes.")
+@click.option("-t", "--tag", "tags", multiple=True,
+              help="A tag (a talk's keyword), listed in the tags taxonomy; may repeat.")
+@click.option("--slug",
+              help="The item's directory name, its last path part, instead of one made from the title "
+                   "or file name.")
+@click.option("-D", "--domain", default="",
+              help="Put the item in this top directory of the taxon, whose settings ([<taxon>.group.<domain>] "
+                   "of myweb.toml) are its defaults.  Needed by a talk, optional for an artifact or doc.")
+@click.option("--date", "date_opt", callback=_date, metavar="YYYY-MM-DD",
+              help="The item's date, default today.  A talk's date is also in its path.")
+@click.option("--title", "title_opt", help="The title of a FILE, which the editor otherwise asks for.")
+@click.option("--summary", help="A sentence or two for listings and search.")
+@click.option("--author", "authors", multiple=True,
+              help="An author of a doc or talk, may repeat.  A talk's default is from its setupfile.")
+@click.option("--audience", type=click.Choice(fileitems.AUDIENCES),
+              help="Which targets get the item: those for work, personal or both.")
+@click.option("--visibility", type=click.Choice(fileitems.VISIBILITIES),
+              help="Whether the item is listed (public), only reachable by its URL (unlisted) "
+                   "or behind a password (protected).")
+@click.option("--access", help="The access realm of a protected item: one of the realms of the targets that get it.")
+@click.option("--draft", is_flag=True, help="Mark a FILE draft, out of builds without --drafts.")
+@click.option("-d", "--deadline", callback=_date, metavar="YYYY-MM-DD",
+              help="Add a TODO with this deadline to an org item and put it in org-agenda.")
+@click.option("-m", "--message", default="", help="Initial body text of an org item, eg a whole note.")
+@click.option("--no-edit", is_flag=True,
+              help="Do not open your editor: on a FILE's attributes, or on a talk's source.")
 @pass_config
-def new(cfg: Config, taxon, title, tags, deadline, message, slug, title_opt, date_opt, summary, authors,
-        audience, visibility, access, draft, group, no_edit):
-    """Create a new draft item in TAXON titled TITLE.
+def new(cfg: Config, taxon, title, tags, slug, domain, date_opt, title_opt, summary, authors,
+        audience, visibility, access, draft, deadline, message, no_edit):
+    """Create a new item of TAXON from TITLE or FILE.
 
-    With TAXON artifact or doc the second argument is instead a FILE to
-    add, as an artifact (eg an HTML page) or a doc (eg a PDF) served as
-    it is.  Its attributes, which go in the item's TOML file, are those
-    given by options.  Unless all are, your editor opens on a skeleton of
-    them, blank where unknown.  Save and exit to use what it holds.
+    TAXON is a taxon of the site (posts, notes, ...), talk, artifact or
+    doc; plurals do too.  An item goes in the taxon's directory as
+    [DOMAIN/]SLUG, the slug made from the title or file name unless --slug
+    gives it.  Options are for every kind of item unless their help says
+    otherwise.
+
+    For an org taxon, TITLE starts a draft org item from the taxon's
+    archetype.
+
+    For talk, TITLE starts a draft talk at DOMAIN/YYYY/MM/DD/SLUG of the
+    talks dataset: an org-beamer source, which your editor opens, and its
+    talk.json.  "myweb talks refresh" updates it from the built PDF.
+
+    For artifact or doc, FILE is copied in, to be served as it is: an
+    artifact (eg an HTML page) or a doc (eg a PDF).  Its attributes go in
+    the item's TOML file.  Unless options give all of them, your editor
+    opens on a skeleton of them, blank where unknown; save and exit to use
+    what it holds.
     """
-    if taxon not in authoring.FILE_KINDS:
-        only = {"--title": title_opt, "--date": date_opt, "--summary": summary, "--author": authors,
-                "--audience": audience, "--visibility": visibility, "--access": access,
-                "--draft": draft, "--group": group, "--no-edit": no_edit}
-        if used := [o for o, v in only.items() if v]:
-            fail(click.UsageError(f"{', '.join(used)} only for FILE of {' or '.join(authoring.FILE_KINDS)}"))
-        try:
-            made = authoring.new(cfg, taxon, title, list(tags), deadline, message, slug)
-        except ERRORS as err:
-            fail(err)
-        click.echo(made.bundle.source)
-        if deadline and not made.in_agenda:
-            click.echo("note: Emacs did not answer, " + agenda.instructions(made.bundle.source), err=True)
-        return
-    if deadline or message:
-        fail(click.UsageError("--deadline and --message are not for a FILE"))
-    given = {
-        "title": title_opt, "date": date_opt.isoformat() if date_opt else None, "summary": summary,
-        "tags": list(tags), "authors": list(authors), "audience": audience, "visibility": visibility,
-        "access": access, "draft": draft,
-    }
-    given = {k: v for k, v in given.items() if v not in (None, [], False)}
     try:
-        path = authoring.new_file(cfg, taxon, Path(title), given, slug, group, not no_edit)
+        taxon, kind = authoring.kind_of(cfg, taxon)
     except ERRORS as err:
         fail(err)
-    click.echo(path)
+    given = {"--deadline": deadline, "--message": message, "--title": title_opt, "--summary": summary,
+             "--author": authors, "--audience": audience, "--visibility": visibility, "--access": access,
+             "--draft": draft, "--domain": domain, "--no-edit": no_edit}
+    if wrong := [o for o, v in given.items() if v and kind not in NEW_ONLY[o]]:
+        fail(click.UsageError(f"{', '.join(wrong)} not for {kind if kind != 'bundle' else 'org item'}s"))
+    attrs = {"summary": summary, "authors": list(authors), "audience": audience, "visibility": visibility,
+             "access": access}
+    try:
+        if kind == "bundle":
+            made = authoring.new(cfg, taxon, title, list(tags), deadline, message, slug, date_opt)
+            click.echo(made.bundle.source)
+            if deadline and not made.in_agenda:
+                click.echo("note: Emacs did not answer, " + agenda.instructions(made.bundle.source), err=True)
+            return
+        if kind == "talk":
+            attrs["keywords"] = list(tags)
+            talk = authoring.new_talk(cfg, title, domain, slug, date_opt,
+                                      {k: v for k, v in attrs.items() if v})
+            click.echo(talk)
+            if not no_edit:
+                _open(cfg, talkworking.source(talk))
+            return
+        attrs |= {"title": title_opt, "date": date_opt.isoformat() if date_opt else None, "tags": list(tags),
+                  "draft": draft}
+        attrs = {k: v for k, v in attrs.items() if v not in (None, [], False)}
+        click.echo(authoring.new_file(cfg, kind, Path(title), attrs, slug, domain, not no_edit))
+    except ERRORS as err:
+        fail(err)
 
 
 @cli.command(no_args_is_help=True)
 @click.argument("item")
 @click.option("-t", "--taxon", help="Look only in this taxon, needed if ITEM is in several.")
+@click.option("-D", "--domain", default=None,
+              help="Look only in this domain, the top directory of a talk or of a nested artifact or doc.")
 @click.option("-w", "--what", default=itemediting.METADATA, show_default=True,
-              help="What of ITEM to edit: its metadata, or a path or glob relative to its directory.")
-@click.option("--no-browser", is_flag=True, help="Do not open a browser.")
+              help="What of ITEM to edit: its metadata, its source, or a path or glob relative to its "
+                   "directory.")
+@click.option("--no-browser", is_flag=True, help="Do not open a browser on the preview of an org item.")
 @pass_config
-def edit(cfg: Config, item, taxon, what, no_browser):
-    """Edit ITEM, its metadata or one of its files.
+def edit(cfg: Config, item, taxon, domain, what, no_browser):
+    """Edit ITEM: its metadata, its source or other files.
 
-    ITEM is the slug of an item of a taxon of the site, the topic of a talk,
-    or the path of an artifact or a doc (any of them may start with its
-    taxon, or the end of a path will do), or a path in the item.  If more
-    than one taxon has such an item, say which with -t.
+    ITEM is the slug of an item of any taxon (an org item, a talk, an
+    artifact or a doc), or the path of one below its taxon's directory or
+    the end of that path; any of them may start with the taxon.  It may also
+    be a path in the item.  If more than one item matches, narrow the search
+    with -t or -D.
 
-    The metadata of a talk, an artifact or a doc is its talk.json,
-    artifact.toml or doc.toml, shown as TOML with every attribute, and
-    checked when saved.  An org item's metadata is in its org source, so
-    that is what is edited.  Otherwise edit the files WHAT names, in the
-    item's directory, eg '*.org' or index.html.
+    WHAT is "metadata" (the default), "source", or a path or glob relative to
+    the item's directory, eg '*.org' or index.html.  The metadata of a talk,
+    an artifact or a doc is its talk.json, artifact.toml or doc.toml, shown
+    as TOML with every attribute, and checked when saved.  The source is the
+    org source of an org item or talk, an artifact's entry or a doc's file.
+    An org item's metadata is in its org source, so that is what is edited.
 
     The editor is "editor" of the config, else $EDITOR, else $VISUAL.  An
     org item is previewed by a drafts-included hugo server.  If the editor
@@ -186,7 +245,7 @@ def edit(cfg: Config, item, taxon, what, no_browser):
     each save; any other editor is waited for, then the item is exported.
     """
     try:
-        found = itemediting.find(cfg, item, taxon)
+        found = itemediting.find(cfg, item, taxon, domain)
         if what == itemediting.METADATA and found.bundle is None:
             where = itemediting.edit_metadata(cfg, found)
             click.echo("wrote " + ", ".join(where) if where else "unchanged")
@@ -563,16 +622,17 @@ def setup(cfg: Config, method, target_name, for_sync, when, just_print, force, u
 
 @cli.group(no_args_is_help=True)
 def talks():
-    """Make talks in the talks dataset, and migrate them from the old tree.
+    """Work on talks of the talks dataset, and migrate them from the old tree.
 
-    "new" starts a talk, "edit" opens it, "refresh" updates its talk.json
-    from its PDF (and --publish puts it on the site), "pull" brings in
+    Start a talk with "myweb new talk", edit it with "myweb edit".  Here,
+    "refresh" updates its talk.json from its PDF (and --publish puts it on
+    the site), "describe" sets its summary and such, "pull" brings in
     changes made to a migrated talk in the old tree.
 
     "scan" finds talk candidates and writes a digest of each needing a
     review.  A review, migration/reviews/<id>.json, is written by reading
     the digest (fields: "myweb talks fields").  "migrate" copies reviewed
-    talks to <group>/<YYYY>/<MM>/<DD>/<topic>/ with a talk.json.  Every
+    talks to <domain>/<YYYY>/<MM>/<DD>/<slug>/ with a talk.json.  Every
     command rewrites MIGRATION.org.  The old tree is only read.
     """
 
@@ -595,44 +655,6 @@ def _talks_load(state: talking.State) -> dict:
 
 def _talks_report(state: talking.State, inv: dict) -> None:
     talking.write_report(state, inv)
-
-
-@talks.command("new", no_args_is_help=True)
-@click.argument("group")
-@click.argument("title")
-@click.option("-t", "--topic", default="", help="Directory name, default made from the title.")
-@click.option("-d", "--date", "when", callback=_date, help="YYYY-MM-DD, default today.")
-@click.option("--no-edit", is_flag=True, help="Do not open it in Emacs.")
-@pass_config
-def talks_new(cfg: Config, group, title, topic, when, no_edit):
-    """Start a talk in GROUP titled TITLE: an org-beamer source and a draft talk.json."""
-    try:
-        talk = talkworking.new(cfg.talks_dest, group, title, topic, when,
-                               cfg.talks.get("setupfile", talkworking.SETUPFILE))
-    except ERRORS as err:
-        fail(err)
-    click.echo(talk)
-    if not no_edit:
-        _talk_edit(cfg, talk)
-
-
-def _talk_edit(cfg: Config, talk: Path) -> None:
-    """Edit the talk's source with the user's editor (see "myweb edit")."""
-    src = talkworking.source(talk)
-    _, note = editing.open_live(cfg, src)
-    if note:
-        click.echo(f"note: {note}, edit {src} yourself", err=True)
-
-
-@talks.command("edit", no_args_is_help=True)
-@click.argument("talk")
-@pass_config
-def talks_edit(cfg: Config, talk):
-    """Open TALK's source in Emacs.  TALK is group/YYYY/MM/DD/topic, its topic or a path."""
-    try:
-        _talk_edit(cfg, talkworking.find(cfg.talks_dest, talk))
-    except ERRORS as err:
-        fail(err)
 
 
 @talks.command("refresh", no_args_is_help=True)

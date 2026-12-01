@@ -89,7 +89,8 @@ def scan(root: Path, meta_file: str, error: type[Exception]) -> list[tuple[str, 
 
 
 def group_of(dest: str) -> str:
-    """The group of an item: the top directory of its path, when nested."""
+    """The group, or domain, of an item: the top directory of its path, when
+    nested.  Its [<kind>.group.<name>] settings are the item's defaults."""
     parts = dest.split("/")
     return parts[0] if len(parts) > 1 else ""
 
@@ -225,9 +226,10 @@ def toml(kind: Kind, values: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def destination(kind: Kind, root: Path, slug: str, group: str = "") -> Path:
-    """Where a new item goes, which must not exist nor be inside an item."""
-    path = root / group / slug if group else root / slug
+def destination(kind: Kind, root: Path, slug: str, domain: str = "") -> Path:
+    """Where a new item goes, ROOT/DOMAIN/SLUG, which must not exist nor be
+    inside an item."""
+    path = root / domain / slug if domain else root / slug
     if path.exists():
         raise ItemError(f"{kind.name} {path.relative_to(root)} already exists: {path}")
     for parent in path.parents:

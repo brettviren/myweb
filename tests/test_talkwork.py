@@ -106,3 +106,35 @@ def test_describe_survives_pull(tmp_path):
     assert talkwork.describe(keep, talk, summary="New.") == [str(talk / "talk.json")]
     with pytest.raises(talkwork.TalkWorkError):
         talkwork.describe(keep, talk, pages=3)
+
+
+def test_new_talk_command(site, tmp_path, monkeypatch):
+    from click.testing import CliRunner
+
+    from conftest import fake_editor
+    from myweb.cli import cli
+    keep = tmp_path / "keep"
+    conf = tmp_path / "config.toml"
+    conf.write_text(f'site = "{site}"\n[talks]\ndest = "{keep}"\nsetupfile = "{tmp_path / "none.org"}"\n')
+    seen = tmp_path / "seen"
+    monkeypatch.setenv("EDITOR", fake_editor(tmp_path, f'echo "$1" > {seen}'))
+
+    def run(*args):
+        return CliRunner().invoke(cli, ["-c", str(conf), "new", *args])
+
+    out = run("talk", "Geometry Plans", "-D", "DUNE", "--slug", "geom", "--date", "2026-12-01",
+              "-t", "wire-cell", "--summary", "Plans.", "--author", "A. Person", "--visibility", "protected",
+              "--access", "dune")
+    talk = keep / "dune/2026/12/01/geom"
+    assert out.exit_code == 0 and out.output.strip() == str(talk), out.output
+    assert seen.read_text().strip() == str(talk / "geom.org")  # the editor opened the source
+    data = talkwork.read(talk)
+    assert data["group"] == "dune" and data["topic"] == "geom" and data["title"] == "Geometry Plans"
+    assert data["keywords"] == ["wire-cell"] and data["summary"] == "Plans." and data["authors"] == ["A. Person"]
+    assert data["visibility"] == "protected" and data["access"] == "dune" and data["draft"] is True
+
+    seen.unlink()
+    assert run("talks", "Other", "-D", "dune", "--no-edit").exit_code == 0
+    assert not seen.exists()
+    assert "needs a domain" in run("talk", "No Domain").output
+    assert "--draft not for talks" in run("talk", "X", "-D", "d", "--draft").output

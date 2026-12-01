@@ -7,7 +7,7 @@ from datetime import date
 from pathlib import Path
 from string import Template
 
-from . import agenda, artifacts, deploy, docs, export, fileitems, orgmeta, orgsource, vcs, version
+from . import agenda, artifacts, deploy, docs, export, fileitems, itemedit, orgmeta, orgsource, talkwork, vcs, version
 from . import editor as editing
 from .config import Config, ConfigError, Taxon
 from .fileitems import ItemError, Kind
@@ -76,17 +76,41 @@ def new(
 FILE_KINDS: dict[str, Kind] = {k.name: k for k in (artifacts.KIND, docs.KIND)}
 
 
+def kind_of(cfg: Config, taxon: str) -> tuple[str, str]:
+    """TAXON's canonical name and the kind of its items: "bundle" for an org
+    taxon of the site, else "talk", "artifact" or "doc"."""
+    name = itemedit.canonical(cfg, taxon)
+    return name, itemedit.KINDS.get(name, "bundle")
+
+
+def new_talk(
+    cfg: Config,
+    title: str,
+    domain: str,
+    slug: str | None = None,
+    when: date | None = None,
+    attrs: dict | None = None,
+) -> Path:
+    """Start a talk titled TITLE in DOMAIN of the talks dataset: an
+    org-beamer source and a draft talk.json with ATTRS.  Return its directory."""
+    if not domain:
+        raise ConfigError("a talk needs a domain, the top directory it goes in")
+    setupfile = cfg.talks.get("setupfile", talkwork.SETUPFILE)
+    return talkwork.new(cfg.talks_dest, domain, title, slug or "", when, setupfile, attrs)
+
+
 def new_file(
     cfg: Config,
     kind_name: str,
     file: Path,
     given: dict,
     slug: str | None = None,
-    group: str = "",
+    domain: str = "",
     edit: bool = True,
     today: date | None = None,
 ) -> Path:
-    """Add FILE as a new item of kind KIND_NAME, with the attributes GIVEN.
+    """Add FILE as a new item of kind KIND_NAME, in DOMAIN if given, with
+    the attributes GIVEN.
 
     Unless all the kind's attributes are given, or EDIT is false, the user
     first edits a skeleton of them.  Return the item's TOML file."""
@@ -97,7 +121,7 @@ def new_file(
     slug = slug or slugify(file.stem)
     if not slug:
         raise ItemError(f"can not make a slug from {file.name!r}")
-    path = fileitems.destination(kind, kind.root(cfg), slug, group)
+    path = fileitems.destination(kind, kind.root(cfg), slug, domain)
     values = fileitems.check(kind, given, file.name)
     values.setdefault(kind.main, file.name)
     values.setdefault("date", (today or date.today()).isoformat())

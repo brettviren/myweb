@@ -171,3 +171,23 @@ def test_org_metadata_is_the_source(world):
     assert itemedit.paths(item, "metadata") == [item.bundle.source]
     with pytest.raises(itemedit.ItemEditError):
         itemedit.edit_metadata(cfg, item)
+
+
+def test_domain_narrows(world):
+    assert world("geometry", "-D", "dune").exit_code == 0  # the talk, not the post
+    out = world("geometry", "-D", "other")
+    assert out.exit_code == 1 and "no item 'geometry' in domain other" in out.output
+    cfg = load(world.site.parent / "config.toml", world.site)
+    assert itemedit.find(cfg, "paper", domain="dune").domain == "dune"
+    assert itemedit.find(cfg, "field", domain="").domain == ""
+
+
+def test_what_source(world):
+    for name, want in (("talks/geometry", world.talk / "geometry.org"), ("field", world.art / "index.html"),
+                       ("paper", world.doc / "paper.pdf")):
+        assert world(name, "-w", "source").exit_code == 0, name
+        assert world.seen.read_text().strip() == str(want)
+        world.seen.unlink()
+    cfg = load(world.site.parent / "config.toml", world.site)
+    post = itemedit.find(cfg, "geometry", "posts")
+    assert itemedit.paths(post, "source") == [post.bundle.source]

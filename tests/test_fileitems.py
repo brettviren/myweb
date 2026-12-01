@@ -70,10 +70,10 @@ def test_new_artifact_edits_skeleton(run, site, tmp_path):
     assert art.entry == page.name and art.meta.tags == ["dune", "more"]
 
 
-def test_new_doc_group_and_no_edit(run, site, tmp_path):
+def test_new_doc_domain_and_no_edit(run, site, tmp_path):
     pdf = tmp_path / "Field Response.pdf"
     pdf.write_bytes(b"%PDF")
-    out = run("doc", str(pdf), "--no-edit", "--group", "dune", "--author", "A. Person",
+    out = run("doc", str(pdf), "--no-edit", "--domain", "dune", "--author", "A. Person",
               "--visibility", "protected", "--access", "dune", "--date", "2026-01-02")
     assert out.exit_code == 0, out.output  # the editor, "false", was not run
     toml = site / "docs/dune/field-response" / docs.META
@@ -124,17 +124,27 @@ def test_new_refusals(run, site, tmp_path):
     assert run("artifact", str(page), "--no-edit").exit_code == 0
     again = run("artifact", str(page), "--no-edit")
     assert again.exit_code == 1 and "already exists" in again.output
-    inside = run("artifact", str(page), "--no-edit", "--group", "a")
+    inside = run("artifact", str(page), "--no-edit", "-D", "a")
     assert inside.exit_code == 1 and "inside artifact" in inside.output
     assert "is not a file" in run("doc", str(tmp_path), "--no-edit").output
-    assert "unknown attribute authors" in run("artifact", str(page), "--slug", "z", "--no-edit", "--author", "A").output
-    assert "only for FILE" in run("posts", "A title", "--summary", "S").output
-    assert "not for a FILE" in run("doc", str(page), "-m", "text").output
+    assert "--author not for artifacts" in run("artifact", str(page), "--slug", "z", "--no-edit", "--author", "A").output
+    assert "--summary not for org items" in run("posts", "A title", "--summary", "S").output
+    assert "--message not for docs" in run("doc", str(page), "-m", "text").output
+    assert "unknown taxon" in run("nonesuch", "A title").output
 
 
 def test_taxa_still_take_titles(run, site):
     out = run("posts", "A title")
     assert out.exit_code == 0 and (site / "content/posts/a-title/a-title.org").exists()
+    out = run("posts", "Dated", "--date", "2026-01-02", "--slug", "d")
+    assert out.exit_code == 0 and "2026-01-02" in (site / "content/posts/d/d.org").read_text()
+
+
+def test_plural_taxon_names(run, site, tmp_path):
+    page = tmp_path / "a.html"
+    page.write_text("x")
+    assert run("artifacts", str(page), "--no-edit").exit_code == 0
+    assert (site / "artifacts/a" / artifacts.META).exists()
 
 
 @pytest.mark.emacs

@@ -1,8 +1,10 @@
 """Working on talks in the talks dataset: start, refresh, pull.
 
-A talk is a directory ``<group>/<YYYY>/<MM>/<DD>/<topic>/`` of the talks
+A talk is a directory ``<domain>/<YYYY>/<MM>/<DD>/<slug>/`` of the talks
 dataset (default ~/keep/talks) holding its sources, its PDF and a
-``talk.json`` the web build reads (see talkpages.py).
+``talk.json`` the web build reads (see talkpages.py).  talk.json, the
+site's taxonomies and myweb.toml's ``[talks.group.<name>]`` call the domain
+the talk's "group" and the slug its "topic".
 
 - ``new`` starts one: an org-beamer source and a draft talk.json.
 - ``refresh`` updates talk.json from the talk's org title and PDF, after
@@ -98,27 +100,38 @@ def source(talk: Path, data: dict | None = None) -> Path:
     return talk / name
 
 
-def new(dest: Path, group: str, title: str, topic: str = "", when: date | None = None,
-        setupfile: str = SETUPFILE) -> Path:
-    """Start a talk: a draft talk.json and an org-beamer source."""
-    group, topic = talking.slug(group), talking.slug(topic or title)
-    if not group or not topic:
-        raise TalkWorkError("a talk needs a group and a title or topic")
+#: talk.json attributes a new talk may be given, beyond its place and title.
+NEW_ATTRS = ("summary", "keywords", "authors", "audience", "visibility", "access")
+
+
+def new(dest: Path, domain: str, title: str, slug: str = "", when: date | None = None,
+        setupfile: str = SETUPFILE, attrs: dict | None = None) -> Path:
+    """Start a talk at DOMAIN/YYYY/MM/DD/SLUG: a draft talk.json and an
+    org-beamer source.  ATTRS sets those of NEW_ATTRS in talk.json."""
+    attrs = attrs or {}
+    if unknown := sorted(set(attrs) - set(NEW_ATTRS)):
+        raise TalkWorkError(f"a new talk can not be given {', '.join(unknown)}")
+    domain, slug = talking.slug(domain), talking.slug(slug or title)
+    if not domain or not slug:
+        raise TalkWorkError("a talk needs a domain and a title or slug")
     when = when or date.today()
-    talk = dest / group / f"{when:%Y/%m/%d}" / topic
+    talk = dest / domain / f"{when:%Y/%m/%d}" / slug
     if talk.exists():
         raise TalkWorkError(f"{talk} exists")
     setup = expand(setupfile)
     author = ORG_AUTHOR.search(setup.read_text()) if setup.is_file() else None
     talk.mkdir(parents=True)
-    org = f"{topic}.org"
+    org = f"{slug}.org"
     (talk / org).write_text(SKELETON.format(title=title, setupfile=setupfile))
-    write(talk, {
-        "group": group, "date": when.isoformat(), "date_source": "owner", "topic": topic,
+    data = {
+        # talk.json calls the domain "group" and the slug "topic".
+        "group": domain, "date": when.isoformat(), "date_source": "owner", "topic": slug,
         "title": title, "authors": [author[1].strip()] if author else [], "summary": "",
-        "keywords": [], "kind": "org-beamer", "pdf": f"{topic}.pdf", "pages": 0,
+        "keywords": [], "kind": "org-beamer", "pdf": f"{slug}.pdf", "pages": 0,
         "sources": {"org": org}, "files": [org], "draft": True,
-    })
+    }
+    data.update({k: v for k, v in attrs.items() if not _blank(v)})
+    write(talk, data)
     return talk
 
 

@@ -4,10 +4,13 @@ The items are the org bundles of the site's taxa (posts, notes, ...), the
 talks, the artifacts and the docs.  A name is the slug of a bundle, the
 topic of a talk or the path of an artifact or a doc, or the end of one,
 with an optional leading taxon, or a path in the item.  The same name in
-more than one taxon is refused: the taxon then has to be given.
+more than one taxon is refused: the taxon then has to be given.  The
+domain, the top directory of a talk, artifact or doc nested in one, may
+narrow the search too.
 
-What of an item to edit is its "metadata", else a path or glob relative to
-the item's directory.  The metadata of a talk, an artifact or a doc is its
+What of an item to edit is its "metadata", its "source" (an org bundle's or
+talk's org source, an artifact's entry, a doc's file), else a path or glob
+relative to the item's directory.  The metadata of a talk, an artifact or a doc is its
 talk.json, artifact.toml or doc.toml shown as TOML with every attribute,
 and checked on saving.  An org bundle keeps its metadata in the keywords
 of its org source, which is therefore what its metadata is.
@@ -24,6 +27,7 @@ from .config import Config, ConfigError
 from .site import Bundle, bundles
 
 METADATA = "metadata"
+SOURCE = "source"
 #: Taxa that are not org bundles, and what each may be called.
 KINDS = {"talks": "talk", "artifacts": "artifact", "docs": "doc"}
 ALIASES = {**{v: k for k, v in KINDS.items()}, **{k: k for k in KINDS}}
@@ -39,6 +43,8 @@ class Item:
     name: str  # taxon/place, unique among items
     dir: Path
     bundle: Bundle | None = None
+    #: The top directory of a talk, or of an artifact or doc nested in one.
+    domain: str = ""
 
     @property
     def kind(self) -> str:
@@ -81,8 +87,11 @@ def _talks(cfg: Config, name: str, taxon: str | None) -> list[Item]:
     if taxon not in (None, "talks"):
         return []
     dest = cfg.talks_dest.resolve()
-    return [Item("talks", f"talks/{path.resolve().relative_to(dest).as_posix()}", path)
-            for path in talkwork.matches(cfg.talks_dest, name)]
+    out = []
+    for path in talkwork.matches(cfg.talks_dest, name):
+        place = path.resolve().relative_to(dest).as_posix()
+        out.append(Item("talks", f"talks/{place}", path, domain=place.split("/")[0]))
+    return out
 
 
 def _tomls(cfg: Config, mod, taxon: str | None, name: str) -> list[Item]:
@@ -95,19 +104,20 @@ def _tomls(cfg: Config, mod, taxon: str | None, name: str) -> list[Item]:
     for dest, source, _ in fileitems.scan(mod.root(cfg), mod.META, fileitems.ItemError):
         full = f"{mod.SECTION}/{dest}"
         if full == name or full.endswith("/" + name) or source.resolve() in above:
-            out.append(Item(mod.SECTION, full, source))
+            out.append(Item(mod.SECTION, full, source, domain=fileitems.group_of(dest)))
     return out
 
 
-def _candidates(cfg: Config, name: str, taxon: str | None) -> list[Item]:
-    return [*_bundles(cfg, name, taxon), *_talks(cfg, name, taxon),
+def _candidates(cfg: Config, name: str, taxon: str | None, domain: str | None) -> list[Item]:
+    hits = [*_bundles(cfg, name, taxon), *_talks(cfg, name, taxon),
             *_tomls(cfg, artifacts, taxon, name), *_tomls(cfg, docs, taxon, name)]
+    return [h for h in hits if domain is None or h.domain == domain]
 
 
-def find(cfg: Config, name: str, taxon: str | None = None) -> Item:
-    """The one item NAME names, among those of TAXON if given."""
+def find(cfg: Config, name: str, taxon: str | None = None, domain: str | None = None) -> Item:
+    """The one item NAME names, among those of TAXON and DOMAIN if given."""
     taxon = canonical(cfg, taxon) if taxon else None
-    hits = _candidates(cfg, name, taxon)
+    hits = _candidates(cfg, name, taxon, domain)
     head, _, rest = name.partition("/")
     if not hits and rest:
         # "posts/slug" and "talks/group/..." name the taxon first.
@@ -116,24 +126,49 @@ def find(cfg: Config, name: str, taxon: str | None = None) -> Item:
         except ConfigError:
             lead = None
         if lead and taxon in (None, lead):
-            hits = _candidates(cfg, rest, lead)
+            hits = _candidates(cfg, rest, lead, domain)
     if not hits:
-        raise ConfigError(f"no item {name!r}" + (f" in {taxon}" if taxon else ""))
+        where = " and ".join(w for w in (taxon, domain and f"domain {domain}") if w)
+        raise ConfigError(f"no item {name!r}" + (f" in {where}" if where else ""))
     if len(hits) > 1:
         found = ", ".join(h.name for h in hits)
         if len({h.taxon for h in hits}) > 1:
             raise ConfigError(f"{name!r} is in several taxa: {found}; choose one with -t TAXON")
-        raise ConfigError(f"{name!r} is ambiguous: {found}; give more of its path")
+        raise ConfigError(f"{name!r} is ambiguous: {found}; give more of its path or a domain")
     return hits[0]
 
 
+def source(item: Item) -> Path:
+    """ITEM's main file: the org source of a bundle or talk, an artifact's
+    entry, a doc's file."""
+    if item.bundle is not None:
+        return item.bundle.source
+    if item.kind == "talk":
+        return talkwork.source(item.dir)
+    kind = artifacts.KIND if item.kind == "artifact" else docs.KIND
+    try:
+        data = tomllib.loads((item.dir / kind.meta_file).read_text())
+    except (OSError, tomllib.TOMLDecodeError) as err:
+        raise fileitems.ItemError(f"{item.dir / kind.meta_file}: {err}") from None
+    name = data.get(kind.main) or (artifacts.ENTRY if item.kind == "artifact" else "")
+    if not name:
+        raise ItemEditError(f"{item.name} names no {kind.main} in {kind.meta_file}")
+    return item.dir / name
+
+
 def paths(item: Item, what: str) -> list[Path]:
-    """The files of ITEM that WHAT, other than "metadata", names: a path or
-    glob relative to its directory.  An org bundle's metadata is its source."""
+    """The files of ITEM that WHAT, other than "metadata", names: "source",
+    else a path or glob relative to its directory.  An org bundle's metadata
+    is its source."""
     if what == METADATA:
         if item.bundle is None:
             raise ItemEditError("metadata of this kind is edited as text, not as a file")
         return [item.bundle.source]
+    if what == SOURCE:
+        path = source(item)
+        if not path.is_file():
+            raise ItemEditError(f"{item.name} has no {path.name}")
+        return [path]
     pattern = Path(what)
     if pattern.is_absolute() or ".." in pattern.parts:
         raise ConfigError(f"{what!r} must be relative to {item.dir} and stay inside it")
