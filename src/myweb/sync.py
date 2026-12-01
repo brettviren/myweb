@@ -15,7 +15,11 @@ on any of them reaches the rest.  What is exchanged, per dataset, is what
 - annexed file content missing at either end is copied.
 
 Subdatasets go first and the superdataset last, so the superdataset's
-pointers to its subdatasets agree on both ends and then merge cleanly.
+pointers to its subdatasets agree on both ends and then merge cleanly.  A
+pointer that both ends moved still conflicts when neither end's commit
+contains the other's; if the subdataset as merged here contains both, that
+is what the superdataset records.  Other conflicts are undone and
+described, with how to fix them, unless told to take a side.
 
 Peers come from ``[sync.peer.<name>]`` of the configuration, or are given
 as a URL on the command line.  See ``settings`` for what can be set.
@@ -93,12 +97,25 @@ class Options:
 
 
 @dataclass
+class Conflict:
+    path: str
+    #: What conflicted and why, eg "both changed it".
+    what: str
+    #: How to fix it, shell commands or advice, one per line.
+    fix: list[str] = field(default_factory=list)
+
+
+@dataclass
 class Result:
     dataset: str  # relative path, "." for the superdataset, "" for the peer itself
     saved: bool = False
     pulled: int = 0
     #: Files whose merge conflicted, and the merge was undone (or took a side).
     conflicts: list[str] = field(default_factory=list)
+    #: What each of conflicts is and how to fix it.
+    details: list[Conflict] = field(default_factory=list)
+    #: How to fix the conflicts as a whole.
+    fix: list[str] = field(default_factory=list)
     resolved: bool = False
     notes: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -215,11 +232,24 @@ def choose_peers(st: Settings, specs: list[str]) -> list[Peer]:
 # Running git.
 
 
+#: git configuration for every git sync runs.  A subdataset's commit-graph
+#: makes git (2.47 at least) fail to read the subdataset's commits when it
+#: merges the superdataset's pointer to it ("Could not read <commit>"), so a
+#: pointer it could fast-forward conflicts instead.
+GIT_CONFIG = {"core.commitGraph": "false"}
+
+
 def environment() -> dict:
-    """The environment for git: ssh that does not prompt unless a person is there."""
+    """The environment for git: ssh that does not prompt unless a person is
+    there, and GIT_CONFIG, which reaches the git that git-annex runs too."""
     env = dict(os.environ)
     if "GIT_SSH" not in env and "GIT_SSH_COMMAND" not in env:
         env["GIT_SSH_COMMAND"] = SSH if sys.stdin.isatty() else SSH + " -o BatchMode=yes"
+    count = int(env.get("GIT_CONFIG_COUNT") or 0)
+    for key, val in GIT_CONFIG.items():
+        env[f"GIT_CONFIG_KEY_{count}"], env[f"GIT_CONFIG_VALUE_{count}"] = key, val
+        count += 1
+    env["GIT_CONFIG_COUNT"] = str(count)
     return env
 
 
@@ -392,6 +422,90 @@ def _unmerged(repo: Path) -> list[str]:
     return git(repo, "diff", "--name-only", "--diff-filter=U").splitlines()
 
 
+def _stages(repo: Path) -> dict[str, dict[int, tuple[str, str]]]:
+    """The unmerged paths of REPO: {path: {stage: (mode, object)}}, stage 1
+    the merge base, 2 ours, 3 theirs."""
+    out: dict[str, dict[int, tuple[str, str]]] = {}
+    for line in git(repo, "ls-files", "-u", "-z").split("\0"):
+        if not line.strip():
+            continue
+        info, path = line.split("\t", 1)
+        mode, obj, stage = info.split()
+        out.setdefault(path, {})[int(stage)] = (mode, obj)
+    return out
+
+
+def _contains(repo: Path, commit: str, head: str = "HEAD") -> bool:
+    """Whether REPO has COMMIT and HEAD contains it."""
+    return run(["git", "merge-base", "--is-ancestor", commit, head], repo).returncode == 0
+
+
+def _short(sha: str) -> str:
+    return sha[:8]
+
+
+GITLINK = "160000"
+
+
+def _merge_pointers(repo: Path, stages: dict) -> list[str]:
+    """Settle the conflicts over subdataset pointers of REPO that the
+    subdataset here resolves: its HEAD contains both sides.  Return the
+    paths settled."""
+    done = []
+    for path, sides in stages.items():
+        modes = {mode for mode, _ in sides.values()}
+        sub = repo / path
+        if modes != {GITLINK} or 2 not in sides or 3 not in sides or not installed(sub):
+            continue
+        if all(_contains(sub, sides[i][1]) for i in (2, 3)):
+            git(repo, "add", "--", path)
+            done.append(path)
+    return done
+
+
+def _describe(st: Settings, peer: Peer, repo: Path, stages: dict) -> list[Conflict]:
+    """What each conflict of the merge in progress in REPO is, and how to fix it."""
+    out = []
+    for path, sides in sorted(stages.items()):
+        ours, theirs = sides.get(2), sides.get(3)
+        if not (ours and theirs):
+            gone = "here" if not ours else f"on {peer.name}"
+            out.append(Conflict(path, f"deleted {gone}, changed on the other"))
+            continue
+        if ours[0] == GITLINK and theirs[0] == GITLINK:
+            sub = repo / path
+            rel = sub.relative_to(st.root).as_posix() if sub.is_relative_to(st.root) else str(sub)
+            what = (f"subdataset {rel}: this host records {_short(ours[1])}, {peer.name} records "
+                    f"{_short(theirs[1])}, and neither contains the other")
+            if not installed(sub):
+                fix = [f"install {rel} (myweb sync --clone {peer.name}), then sync again"]
+            elif not _contains(sub, theirs[1]):
+                fix = [f"sync {rel} first, it lacks {peer.name}'s {_short(theirs[1])}: "
+                       f"myweb sync {peer.name} -d {rel}, then sync again"]
+            else:
+                # The subdataset is checked out at what lacks this host's own.
+                fix = [f"merge this host's commit in {rel}: cd {sub} && git merge {_short(ours[1])}",
+                       f"then: myweb sync {peer.name}"]
+            out.append(Conflict(path, what, fix))
+        else:
+            out.append(Conflict(path, f"changed here and on {peer.name}"))
+    return out
+
+
+def _fix(st: Settings, peer: Peer, repo: Path, details: list[Conflict]) -> list[str]:
+    """How to fix the file conflicts of DETAILS (the subdataset ones say their own)."""
+    files = [c.path for c in details if not c.fix]
+    if not files:
+        return []
+    name = branch(repo)
+    return [
+        f"keep one side of every conflict: myweb sync {peer.name} --on-conflict ours (this host's) "
+        f"or theirs ({peer.name}'s)",
+        f"or merge by hand: cd {repo} && git merge {peer.name}/{name}; edit "
+        + ", ".join(files) + "; git add them; git commit; myweb sync " + peer.name,
+    ]
+
+
 def _take_side(repo: Path, peer: Peer, policy: str) -> str:
     """Merge PEER's branches into the branch with the conflicts going to
     POLICY's side.  Return the error, if any."""
@@ -448,7 +562,17 @@ def sync_dataset(st: Settings, peer: Peer, rel: str, opts: Options) -> Result:
         # we have pushed to it, so what it has is only seen on a second look.
         proc = run(cmd, repo)
     if proc.returncode and merging(repo):
-        res.conflicts = _unmerged(repo)
+        stages = _stages(repo)
+        settled = _merge_pointers(repo, stages)
+        if settled and len(settled) == len(stages):
+            git(repo, "commit", "--no-edit", "-q")
+            res.notes.append("merged subdataset pointers of " + ", ".join(settled))
+            proc = run(cmd, repo)  # to finish the merges and push the result
+    if proc.returncode and merging(repo):
+        stages = _stages(repo)
+        res.conflicts = sorted(stages)
+        res.details = _describe(st, peer, repo, stages)
+        res.fix = _fix(st, peer, repo, res.details)
         git(repo, "merge", "--abort", check=False)
         if policy != "abort":
             res.error = _take_side(repo, peer, policy)

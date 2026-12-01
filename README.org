@@ -298,14 +298,22 @@ For each peer and dataset, the subdatasets first and the top last, it:
 
 So a change reaches a peer on the next sync /at either end/: sync on the
 host where you worked to send it and take in what is there; the nightly
-timer on each host does the rest.  The top is last so its pointers to the
-subdatasets then merge as fast-forwards.
+timer on each host does the rest.  A sync on another host can only take
+what is committed here, so work not yet saved (by a sync or ~datalad
+save~ here) does not reach it.  The top is last so its pointers to the
+subdatasets then merge as fast-forwards, and where both ends moved a
+pointer to commits neither containing the other, the top records the
+subdataset as just merged here, if it contains both.  (sync runs git with
+~core.commitGraph=false~: a subdataset's commit-graph makes git 2.47 fail
+to read its commits while merging a pointer, a false conflict.)
 
 A merge that conflicts (both ends edited the same lines) is undone, so
-nothing is left half merged, and is reported with its files and the exit
-status 1.  Resolve it by hand in that dataset (~git annex sync <peer>~,
-fix, commit), or sync with ~--on-conflict ours|theirs~, which merges taking
-that side where they differ.  A peer that can not be reached, ssh and git
+nothing is left half merged, and is reported with the exit status 1:
+each file or subdataset, what conflicted and how to fix it.  Resolve a
+file's by hand in that dataset (~git merge <peer>/<branch>~, fix, ~git
+add~, commit, sync), or sync with ~--on-conflict ours|theirs~, which merges
+taking that side where they differ.  A subdataset's usually needs that
+subdataset synced first.  A peer that can not be reached, ssh and git
 being told never to ask for a password when not at a terminal, is
 reported and the others go on.  A dataset on no branch is reported;
 one not installed here is skipped, ~--clone~ installs it.

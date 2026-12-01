@@ -487,7 +487,7 @@ def _sync_report(peer: syncing.Peer, res: syncing.Result, quiet: bool) -> None:
     bits += res.notes
     if res.conflicts:
         what = ", ".join(res.conflicts)
-        bits.append(f"conflicts in {what}, " + ("resolved by taking a side" if res.resolved else "merge undone, resolve by hand or use --on-conflict"))
+        bits.append(f"conflicts in {what}, " + ("resolved by taking a side" if res.resolved else "merge undone"))
     if res.ok and not bits:
         bits.append("up to date")
     line = f"  {where:<12} {'; '.join(bits)}"
@@ -495,6 +495,13 @@ def _sync_report(peer: syncing.Peer, res: syncing.Result, quiet: bool) -> None:
         click.secho(f"{line}{'; ' if bits else ''}FAILED {res.error}", fg="red", err=True)
     elif res.conflicts and not res.resolved:
         click.secho(line, fg="red", err=True)
+        pad = " " * 15
+        for c in res.details:
+            click.secho(f"{pad}{c.path}: {c.what}", fg="red", err=True)
+            for how in c.fix:
+                click.echo(f"{pad}  to fix: {how}", err=True)
+        for how in res.fix:
+            click.echo(f"{pad}to fix: {how}", err=True)
     elif not quiet or res.saved or res.pulled:
         click.echo(line)
     for warning in res.warnings:

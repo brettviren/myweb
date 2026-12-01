@@ -133,12 +133,61 @@ def test_both_sides_advance_a_subdataset(hokum, haiku):
     assert git(hokum, "ls-tree", "HEAD", "talks").split()[2] == git(hokum / "talks", "rev-parse", "HEAD")
 
 
+def test_commit_graph_does_not_make_pointers_conflict(hokum, haiku):
+    """git fails to fast-forward a subdataset pointer when the subdataset
+    has a commit-graph, unless sync turns commit-graphs off."""
+    hst = settings(hokum, haiku=haiku.root)
+    for i in range(3):
+        commit(haiku.root / "talks", {f"h{i}.txt": f"{i}\n"})
+    assert_ok(sync(haiku, "hokum"))  # haiku's top records its talks, sent to hokum
+    (hokum / "talks/new-talk.txt").write_text("started on hokum\n")
+    assert_ok(sync(hst, "haiku", datasets=["talks"]))
+    git(hokum / "talks", "commit-graph", "write", "--reachable")
+    res = sync(hst, "haiku")["haiku", "."]
+    assert res.ok and not res.conflicts, (res.conflicts, res.error)
+    assert not res.notes  # git fast-forwarded it, there was nothing to settle
+    assert git(hokum, "ls-tree", "HEAD", "talks").split()[2] == git(hokum / "talks", "rev-parse", "HEAD")
+
+
+def test_diverged_pointers_take_the_merged_subdataset(hokum, haiku):
+    """Each end records its own talks commit, neither containing the
+    other; the talks merged here contains both, so the top records it."""
+    commit(haiku.root / "talks", {"b.txt": "b\n"})
+    git(haiku.root, "commit", "-qam", "haiku's talks")
+    commit(hokum / "talks", {"a.txt": "a\n"})
+    git(hokum, "commit", "-qam", "hokum's talks")
+    assert_ok(sync(haiku, "hokum", direction="push"))
+    results = sync(settings(hokum, haiku=haiku.root), "haiku", save=False)
+    assert_ok(results)
+    assert results["haiku", "."].notes == ["merged subdataset pointers of talks"]
+    assert git(hokum, "ls-tree", "HEAD", "talks").split()[2] == git(hokum / "talks", "rev-parse", "HEAD")
+    assert git(hokum, "status", "--short") == ""
+
+
+def test_unsettled_pointer_says_how_to_fix(hokum, haiku):
+    """A subdataset that lacks the peer's commit can not settle its pointer."""
+    commit(haiku.root / "talks", {"b.txt": "b\n"})
+    git(haiku.root, "commit", "-qam", "haiku's talks")
+    commit(hokum / "talks", {"a.txt": "a\n"})
+    git(hokum, "commit", "-qam", "hokum's talks")
+    assert_ok(sync(haiku, "hokum", direction="push"))
+    res = sync(settings(hokum, haiku=haiku.root), "haiku", datasets=["."])["haiku", "."]
+    assert res.conflicts == ["talks"] and not res.ok
+    (c,) = res.details
+    assert "subdataset talks" in c.what and "neither contains the other" in c.what
+    assert c.fix == [f"sync talks first, it lacks haiku's {git(haiku.root / 'talks', 'rev-parse', 'HEAD')[:8]}: "
+                     "myweb sync haiku -d talks, then sync again"]
+    assert git(hokum, "status", "--short") == ""
+
+
 def test_conflicts_are_undone_unless_told(hokum, haiku):
     (hokum / "talks/talks.txt").write_text("hokum's line\n")
     (haiku.root / "talks/talks.txt").write_text("haiku's line\n")
     assert_ok(sync(settings(hokum, haiku=haiku.root), "haiku", datasets=["talks"], direction="push"))  # hokum saved, sent
     res = sync(haiku, "hokum", datasets=["talks"])["hokum", "talks"]
     assert res.conflicts == ["talks.txt"] and not res.ok and not res.resolved
+    assert [(c.path, c.what) for c in res.details] == [("talks.txt", "changed here and on hokum")]
+    assert "--on-conflict ours" in res.fix[0] and "git merge hokum/master" in res.fix[1]
     repo = haiku.root / "talks"
     assert git(repo, "status", "--short") == "" and (repo / "talks.txt").read_text() == "haiku's line\n"
     assert subprocess.run(["git", "-C", str(repo), "rev-parse", "-q", "--verify", "MERGE_HEAD"]).returncode == 1
