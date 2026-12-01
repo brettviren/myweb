@@ -385,7 +385,7 @@ myweb new posts "A Title" -t tag -d 2026-12-31   # draft, TODO in org-agenda
 myweb new notes "TIL" -m "One-liner note."
 myweb new artifact|doc <file>  # add a file, see "Adding an artifact or a doc"
 myweb edit <item> [-t taxon] [-w metadata|path|glob]  # see "Editing"
-myweb status [-a]       # drafts: deadline, TODO, words, figures, ...
+myweb status [-a] [-x TAXON]  # drafts of every taxon, talks too: deadline, TODO, words, ...
 myweb export [<item>]   # ox-hugo export of stale items
 myweb ids <item>|-a [-n] [--commit]  # slug CUSTOM_ID for every headline
 myweb check <item>      # export, build to a check stage, link check; .check.txt

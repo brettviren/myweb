@@ -274,19 +274,29 @@ def edit(cfg: Config, item, taxon, domain, what, no_browser):
 
 @cli.command()
 @click.option("-t", "--tag", help="Only items with this tag.")
-@click.option("-x", "--taxon", "taxa", multiple=True, help="Only items of this taxon, may repeat.")
+@click.option("-x", "--taxon", "taxa", multiple=True,
+              help="Only items of this taxon (a taxon of the site, talks, artifacts or docs), may repeat.")
 @click.option("-a", "--all", "every", is_flag=True, help="All items, not only drafts.")
 @pass_config
 def status(cfg: Config, tag, taxa, every):
-    """List draft items with their deadline, size and state."""
-    rows = statusing.rows(cfg, list(taxa) or None, tag, drafts_only=not every)
+    """List draft items of every taxon with their deadline, size and state.
+
+    The columns are: flags (D draft, S org export stale), deadline, TODO
+    state, words and figures of the org source, last change, audience, the
+    item's name (as "myweb edit" takes it) and visibility if not public,
+    and its title.
+    """
+    try:
+        rows = statusing.rows(cfg, list(taxa) or None, tag, drafts_only=not every)
+    except ERRORS as err:
+        fail(err)
     for r in rows:
         flags = ("D" if r.draft else "-") + ("S" if r.stale else "-")
         due = r.deadline.isoformat() if r.deadline else "-"
         vis = "" if r.visibility == "public" else f" [{r.visibility}]"
         click.echo(
             f"{flags} {due:10} {r.todo or '-':5} {r.words:6}w {r.figures:2}f "
-            f"{r.modified:%Y-%m-%d} {r.audience:8} {r.bundle.name}{vis}  {r.title}"
+            f"{r.modified:%Y-%m-%d} {r.audience:8} {r.name}{vis}  {r.title}"
         )
     if not rows:
         click.echo("no drafts" if not every else "no items", err=True)
