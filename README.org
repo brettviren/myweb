@@ -91,7 +91,7 @@ Without JavaScript the search page offers the section indices instead.
 * Migrating from old trees
 
 ~myweb migrate~ copies items from old trees of files, only ever read, into
-the taxa.  Each command works on the taxa given by ~-t TAXON~, else on every
+the taxa.  Each command works on the taxa given by ~-x TAXON~, else on every
 one with an old tree: its ~migrate_from~ in the configuration (for talks also
 ~[talks] source~, default ~~/sync/talks~), or where ~scan --from DIR~ last
 looked.
@@ -105,9 +105,9 @@ migrate_from = "~/old/papers"    # likewise [artifacts], [taxon.posts], ...
 #+end_src
 
 #+begin_example
-myweb migrate scan [-t TAXON [--from DIR]]  # find new/changed candidates, write digests of those needing review
+myweb migrate scan [-x TAXON [--from DIR]]  # find new/changed candidates, write digests of those needing review
 myweb migrate todo -p              # digests still needing a review
-myweb migrate fields -t TAXON      # what a review holds
+myweb migrate fields -x TAXON      # what a review holds
 myweb migrate run [ID]... [--redo] [-n] [--commit]   # copy the reviewed ones
 myweb migrate resolve ID... --accept [-m why] [--date YYYY-MM-DD] [--slug S] [--access REALM]
 myweb migrate resolve ID... --reject [-m why]
@@ -230,10 +230,10 @@ the realm's ~.htaccess~, which covers its files.
 #+begin_example
 myweb edit phlex-gdml-geometry              # a talk: its talk.json, as TOML
 myweb edit field-study -w index.html        # a file of an artifact
-myweb edit geometry -t talks -w source      # a talk's org source
+myweb edit geometry -x talks -w source      # a talk's org source
 myweb edit geometry -D dune -w '*.png'      # files of the item geometry in domain dune
-myweb edit gdml -t talk                     # select from the talks with gdml in their path
-myweb edit geometry -t talks --venue CM -k gdml -k phlex --commit   # set attributes, no editor
+myweb edit gdml -x talk                     # select from the talks with gdml in their path
+myweb edit geometry -x talks --venue CM -t gdml -t phlex --commit   # set attributes, no editor
 #+end_example
 
 ~myweb edit ITEM~ finds ITEM among every taxon of the site and the talks,
@@ -241,7 +241,7 @@ artifacts and docs: the slug of a bundle, the topic of a talk, or the path
 of an artifact or doc below its root, or the end of it, optionally starting
 with the taxon, or a path inside the item.  An ITEM that is none of these is
 a pattern, ignoring case: a part of an item's ~taxon/path~, or a glob for all
-of it, for it less the taxon or for the slug.  ~-t TAXON~ narrows the search,
+of it, for it less the taxon or for the slug.  ~-x TAXON~ narrows the search,
 as does ~-D DOMAIN~, the top directory of a talk or of a nested artifact or
 doc.  If several items are found they are listed, to select one by number or
 abort.
@@ -264,7 +264,7 @@ artifact's entry or a doc's file.  Any other WHAT is a path or glob relative to 
 bundle, talk, artifact or doc directory) and every file it matches is opened.
 
 Options for attributes set them without an editor, whatever the kind of item:
-~--title~, ~--date~, ~--author~, ~-k/--tag~, ~--summary~ (~-~ reads stdin),
+~-T/--title~, ~--date~, ~--author~, ~-t/--tag~, ~--summary~ (~-~ reads stdin),
 ~--audience~, ~--visibility~, ~--access~, ~--draft/--no-draft~ and of a talk
 ~--subtitle~, ~--venue~ and ~--url~.  One an item can not have is refused.  A
 blank value clears one, and tags or authors given replace them all.  The
@@ -276,19 +276,19 @@ summary of an org item is its text up to the ~#+hugo: more~ (or, in notes,
 #+begin_example
 myweb list                            # the taxa: items, drafts, newest, directory
 myweb list -a                         # every item
-myweb list -t post -s date -r         # posts, newest first
+myweb list -x post -s date -r         # posts, newest first
 myweb list geom '*gdml*'              # items matching either pattern, as for "myweb edit"
-myweb list -t talk -D dune --since 2026-01-01 -k phlex
+myweb list -x talk -D dune --since 2026-01-01 -t phlex
 myweb list -a -g tag                  # under headings by tag; or taxon, domain, year, audience, visibility
-myweb list -t doc -c +tags,path       # more columns; without the + only those
-myweb list -t talk -f org             # an org list of links; or names, paths, json
+myweb list -x doc -c +tags,path       # more columns; without the + only those
+myweb list -x talk -f org             # an org list of links; or names, paths, json
 myweb list --version                  # versions and stamps, see "Version stamps"
 #+end_example
 
 * Refreshing, publishing and pulling
 
 These work on an item of any taxon, named as for ~myweb edit~ but not by
-pattern, with ~-t~ and ~-D~ to narrow the search.
+pattern, with ~-x~ and ~-D~ to narrow the search.
 
 ~myweb refresh~ brings what is derived from an item's files up to date:
 an org item's exported markdown, a talk's title, pages and file list, the
@@ -296,7 +296,7 @@ title of an artifact or doc that has none.  ~-a~ does all that are out of
 date, ~-n~ only says what would change.
 
 ~myweb publish~ makes an item no longer a draft, commits it and deploys
-the ~publish_targets~ (or ~-T~).  A talk is refreshed and must have its PDF,
+the ~publish_targets~ (or ~--target~).  A talk is refreshed and must have its PDF,
 an artifact or a doc its file.
 
 ~myweb pull~ brings in changes made where an item came from.  A migrated one
@@ -308,8 +308,8 @@ TOML or ~--from~, which is then remembered.
 * Adding an artifact or a doc
 
 #+begin_example
-myweb create artifact some-new-artifact.html [--title T] [--summary S] [-t TAG]... [-D DOMAIN]
-myweb create doc paper.pdf [--title T] [--author A]... [--date YYYY-MM-DD] [--summary S] [-t TAG]...
+myweb create artifact some-new-artifact.html [-T TITLE] [--summary S] [-t TAG]... [-D DOMAIN]
+myweb create doc paper.pdf [-T TITLE] [--author A]... [--date YYYY-MM-DD] [--summary S] [-t TAG]...
 #+end_example
 
 copies the file into ~artifacts/<slug>/~ or ~docs/<slug>/~ (the slug is
@@ -332,7 +332,7 @@ files not committed (changed, new or deleted, less those git ignores).
 ~-a~ lists every item, ~-u~ only those with uncommitted files.
 
 ~myweb commit ITEM...~ commits only the uncommitted files in the
-directories of the ITEMs (named as for ~myweb edit~, with ~-t~ and ~-D~, but
+directories of the ITEMs (named as for ~myweb edit~, with ~-x~ and ~-D~, but
 not by pattern),
 one commit in each dataset holding any of them: the site's or the
 talks'.  ~-a~ instead commits every change of both datasets.  Each is a
@@ -478,9 +478,9 @@ myweb create post "A Title" --summary "What it is about."
 myweb create note "TIL" -m "One-liner note." --no-edit
 myweb create talk "Title" -D <domain>               # org-beamer source and draft talk.json
 myweb create artifact|doc <file>  # add a file, see "Adding an artifact or a doc"
-myweb edit <item> [-t taxon] [-D domain] [-w metadata|source|path|glob]  # see "Editing"
+myweb edit <item> [-x taxon] [-D domain] [-w metadata|source|path|glob]  # see "Editing"
 myweb edit <item> --summary S ...  # set attributes
-myweb list [<pattern>]... [-t taxon] ...  # see "Listing"
+myweb list [<pattern>]... [-x taxon] ...  # see "Listing"
 myweb status [-a|-u] [-x TAXON]  # drafts of every taxon, talks too: flags, deadline, TODO, words, ...
 myweb commit <item>... | -a [-m MSG] [-n]  # commit the items' uncommitted files, or everything
 myweb refresh <item>...|-a [-n]  # ox-hugo export, talk.json from the PDF, ...
@@ -492,7 +492,7 @@ myweb build [target]    # build to stage, .htaccess, search, verify
 myweb deploy <target>...|-a  # build, then to dest, rsync and/or git push
 myweb migrate scan|todo|fields|run|resolve|report  # see "Migrating from old trees"
 myweb search ...        # passes to the configured search (orgface search)
-myweb install systemd|cron|git [-T target] [--print]
+myweb install systemd|cron|git [--target target] [--print]
 myweb sync [peer|url]... [-d dataset] [--pull|--push] [-n]  # see "Syncing"
 #+end_example
 

@@ -155,7 +155,7 @@ def find(cfg: Config, name: str, taxon: str | None = None, domain: str | None = 
     if len(hits) > 1:
         found = ", ".join(h.name for h in hits)
         if len({h.taxon for h in hits}) > 1:
-            raise ConfigError(f"{name!r} is in several taxa: {found}; choose one with -t TAXON")
+            raise ConfigError(f"{name!r} is in several taxa: {found}; choose one with -x TAXON")
         raise ConfigError(f"{name!r} is ambiguous: {found}; give more of its path or a domain")
     return hits[0]
 

@@ -121,7 +121,7 @@ def _options(*options):
 
 #: Where to look for the items named on the command line.
 where_options = _options(
-    click.option("-t", "--taxon", help="Look only in this taxon, singular or plural."),
+    click.option("-x", "--taxon", help="Look only in this taxon, singular or plural."),
     click.option("-D", "--domain", default=None,
                  help="Look only in this domain, the top directory of a talk or of a nested artifact or doc."),
 )
@@ -179,7 +179,7 @@ def _open(cfg: Config, path: Path) -> None:
                    "of myweb.toml) are its defaults.  Needed by a talk, optional for an artifact or doc.")
 @click.option("--date", "date_opt", callback=_date, metavar="YYYY-MM-DD",
               help="The item's date, default today.  A talk's date is also in its path.")
-@click.option("--title", "title_opt", help="The title of a FILE, which the editor otherwise asks for.")
+@click.option("-T", "--title", "title_opt", help="The title of a FILE, which the editor otherwise asks for.")
 @summary_option
 @click.option("--author", "authors", multiple=True,
               help="An author of a doc or talk, may repeat.  A talk's default is from its setupfile.")
@@ -280,11 +280,11 @@ def _choose(found: list[itemediting.Item]) -> itemediting.Item:
               help="What of ITEM to edit: its metadata (the default), its source, or a path or glob relative to "
                    "its directory.")
 @click.option("--no-browser", is_flag=True, help="Do not open a browser on the preview of an org item.")
-@click.option("--title")
+@click.option("-T", "--title")
 @click.option("--subtitle", help="Of a talk.")
 @click.option("--date", "date_opt", callback=_date, metavar="YYYY-MM-DD", help="Not of a talk, whose path has it.")
 @click.option("--author", "authors", multiple=True, help="An author of a doc or talk, may repeat; replaces them all.")
-@click.option("-k", "--tag", "tags", multiple=True, help="A tag (a talk's keyword), may repeat; replaces them all.")
+@click.option("-t", "--tag", "tags", multiple=True, help="A tag (a talk's keyword), may repeat; replaces them all.")
 @summary_option
 @click.option("--venue", help="Where a talk was given.")
 @click.option("--url", "event_url", help="The web page of a talk's event.")
@@ -304,7 +304,7 @@ def edit(cfg: Config, item, taxon, domain, what, no_browser, date_opt, authors, 
     the end of that path; any of them may start with the taxon.  It may also
     be a path in the item.  If it is none of these it is a pattern, ignoring
     case: a part of that path, or a glob ('*', '?', '[...]') for all of it or
-    for the slug.  -t and -D narrow the search.  If more than one item is
+    for the slug.  -x and -D narrow the search.  If more than one item is
     found, you select one from a list, or abort.
 
     WHAT is "metadata" (the default), "source", or a path or glob relative to
@@ -366,9 +366,9 @@ def edit(cfg: Config, item, taxon, domain, what, no_browser, date_opt, authors, 
 @cli.command("list")
 @click.argument("patterns", metavar="[PATTERN]...", nargs=-1)
 @click.option("-a", "--all", "every", is_flag=True, help="List all items.")
-@click.option("-t", "--taxon", "taxa", multiple=True, help="Only items of this taxon, singular or plural; may repeat.")
+@click.option("-x", "--taxon", "taxa", multiple=True, help="Only items of this taxon, singular or plural; may repeat.")
 @click.option("-D", "--domain", help="Only items in this domain, the top directory of a talk or of a nested artifact or doc.")
-@click.option("-k", "--tag", "tags", multiple=True, help="Only items with this tag (a talk's keyword); with all if repeated.")
+@click.option("-t", "--tag", "tags", multiple=True, help="Only items with this tag (a talk's keyword); with all if repeated.")
 @click.option("--audience", type=click.Choice(fileitems.AUDIENCES), help="Only items for this audience.")
 @click.option("--visibility", type=click.Choice(fileitems.VISIBILITIES), help="Only items of this visibility.")
 @click.option("--access", help="Only items protected in this access realm.")
@@ -466,7 +466,7 @@ def status(cfg: Config, tag, taxa, every, uncommitted):
 @click.argument("items", nargs=-1)
 @click.option("-a", "--all", "every", is_flag=True,
               help="Commit every change of the site and talks datasets, not only of ITEMS.")
-@click.option("-t", "--taxon", help="Look for ITEMS only in this taxon.")
+@click.option("-x", "--taxon", help="Look for ITEMS only in this taxon.")
 @click.option("-D", "--domain", default=None, help="Look for ITEMS only in this domain.")
 @click.option("-m", "--message", default="", help="The commit message, default one naming the items.")
 @click.option("-n", "--dry-run", is_flag=True, help="Only list the files that would be committed.")
@@ -500,7 +500,7 @@ def commit(cfg: Config, items, every, taxon, domain, message, dry_run):
 @cli.command(no_args_is_help=True)
 @click.argument("items", nargs=-1)
 @click.option("-a", "--all", "every", is_flag=True,
-              help="Every item, or those of -t and -D, less org items and talks that are up to date.")
+              help="Every item, or those of -x and -D, less org items and talks that are up to date.")
 @where_options
 @click.option("-n", "--dry-run", is_flag=True, help="Only say what would change.")
 @commit_option
@@ -565,7 +565,7 @@ def pull(cfg: Config, item, taxon, domain, src, commit):
 
 @cli.command(no_args_is_help=True)
 @click.argument("item")
-@click.option("-T", "--target", "target_name", default="local", show_default=True)
+@click.option("--target", "target_name", default="local", show_default=True)
 @pass_config
 def check(cfg: Config, item, target_name):
     """Export and build ITEM to a check stage, then check it for problems.
@@ -613,7 +613,7 @@ def ids(cfg: Config, items, every, dry_run, commit):
 @cli.command(no_args_is_help=True)
 @click.argument("item")
 @where_options
-@click.option("-T", "--target", "targets", multiple=True, help="Deploy to this target, may repeat.  Default from config.")
+@click.option("--target", "targets", multiple=True, help="Deploy to this target, may repeat.  Default from config.")
 @click.option("--no-commit", is_flag=True, help="Do not save, stamp or tag.")
 @click.option("--no-deploy", is_flag=True, help="Do not build and deploy.")
 @pass_config
@@ -821,7 +821,7 @@ def _install_sync(method, when, just_print, force, unitdir, cfg: Config) -> None
 
 @cli.command(no_args_is_help=True)
 @click.argument("method", type=click.Choice(["systemd", "cron", "git"]))
-@click.option("-T", "--target", "target_name", default="local", show_default=True)
+@click.option("--target", "target_name", default="local", show_default=True)
 @click.option("--sync", "for_sync", is_flag=True, help="Install the sync with peers, instead of a deploy, by systemd or cron.")
 @click.option("-w", "--when", help="systemd OnCalendar or cron schedule.  Default hourly, nightly for --sync.")
 @click.option("-p", "--print", "just_print", is_flag=True, help="Print what would be installed.")
@@ -883,14 +883,14 @@ def migrate():
     but "fields" and "todo" rewrites the taxon's report, MIGRATION.org.
     "myweb pull" brings in later changes to a migrated item.
 
-    Each works on the taxa given by -t, else on every one with an old tree:
+    Each works on the taxa given by -x, else on every one with an old tree:
     its migrate_from in the configuration, or where it was scanned before.
     The state is in migration/ of the talks dataset and in
     migration/<taxon>/ of the site for the others.
     """
 
 
-taxa_option = click.option("-t", "--taxon", "taxa", multiple=True,
+taxa_option = click.option("-x", "--taxon", "taxa", multiple=True,
                            help="The taxon migrated to, singular or plural; may repeat.  Default all with an old tree.")
 migrate_commit_option = click.option("--commit", is_flag=True, help="Then commit the items and the state.")
 
@@ -899,7 +899,7 @@ def _states(cfg: Config, taxa) -> list[migration.State]:
     """The states of migrating to TAXA, as given, else to all with an old tree."""
     sts = importers.states(cfg, [itemediting.canonical(cfg, t) for t in taxa], itemediting.taxa(cfg))
     if not sts:
-        raise ConfigError("no taxon has an old tree; give -t TAXON")
+        raise ConfigError("no taxon has an old tree; give -x TAXON")
     return sts
 
 
@@ -911,7 +911,7 @@ def _states(cfg: Config, taxa) -> list[migration.State]:
 def migrate_scan(cfg: Config, taxa, src):
     """Find new and changed candidates, write digests of those needing review."""
     if src and len(taxa) != 1:
-        fail(click.UsageError("--from needs one -t TAXON"))
+        fail(click.UsageError("--from needs one -x TAXON"))
     try:
         for st in _states(cfg, taxa):
             root = importers.old_tree(cfg, st, src)
@@ -941,7 +941,7 @@ def migrate_todo(cfg: Config, taxa, paths):
 
 
 @migrate.command("fields", no_args_is_help=True)
-@click.option("-t", "--taxon", required=True, help="The taxon migrated to, singular or plural.")
+@click.option("-x", "--taxon", required=True, help="The taxon migrated to, singular or plural.")
 @pass_config
 def migrate_fields(cfg: Config, taxon):
     """Describe the fields of a review."""

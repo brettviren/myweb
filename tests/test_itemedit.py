@@ -88,15 +88,15 @@ def test_pattern_edits_but_find_wants_a_name(world):
     cfg = load(world.site.parent / "config.toml", world.site)
     with pytest.raises(ConfigError, match="no item"):
         itemedit.find(cfg, "fiel")
-    with pytest.raises(ConfigError, match="several taxa.*-t TAXON"):
+    with pytest.raises(ConfigError, match="several taxa.*-x TAXON"):
         itemedit.find(cfg, "geometry")
 
 
 def test_taxon_in_singular_or_plural(world):
     for taxon in ("talks", "talk"):
-        out = world("geometry", "-t", taxon)
+        out = world("geometry", "-x", taxon)
         assert out.exit_code == 0 and out.output.strip() == "unchanged", out.output
-    assert world("geometry", "-t", "nonesuch").exit_code == 1
+    assert world("geometry", "-x", "nonesuch").exit_code == 1
     known = ["posts", "about", "category"]
     assert [match_name(n, known) for n in ("post", "posts", "about", "categories", "pos", "")] == [
         "posts", "posts", "about", "category", "", ""]
@@ -122,13 +122,13 @@ def test_find_by_path(world, tmp_path):
 def test_talk_metadata(world):
     # Everything of talk.json is there, and what it lacks.
     shown = world.seen.parent / "shown"
-    out = world("geometry", "-t", "talks", script=f'cp "$1" {shown}')
+    out = world("geometry", "-x", "talks", script=f'cp "$1" {shown}')
     assert out.exit_code == 0 and "unchanged" in out.output
     data = tomllib.loads(shown.read_text())
     assert set(talkwork.read(world.talk)) <= set(data) and data["visibility"] == "" and data["draft"] is True
 
     edit = r"""sed -i 's/^summary = .*/summary = "Edited."/; s/^visibility = .*/visibility = "protected"/; s/^access = .*/access = "edg"/; /^series/d; s/^draft = .*/draft = false/; s/^keywords = .*/keywords = ["a", "b"]/; s/^date = .*/date = 2026-01-03/' "$1" """
-    out = world("geometry", "-t", "talks", script=edit)
+    out = world("geometry", "-x", "talks", script=edit)
     assert out.exit_code == 0 and out.output.startswith("wrote"), out.output
     new = talkwork.read(world.talk)
     assert new["summary"] == "Edited." and new["visibility"] == "protected" and new["access"] == "edg"
@@ -141,12 +141,12 @@ def test_talk_metadata_mistake_edits_again(world):
     n = world.seen.parent / "n"
     script = (f'echo >> {n}; if [ "$(wc -l < {n})" = 1 ]; then sed -i \'s/^visibility = .*/visibility = "secret"/\' "$1"; '
               f'else sed -i \'/^# ERROR/d; s/^visibility = .*/visibility = "unlisted"/\' "$1"; fi')
-    out = world("geometry", "-t", "talks", script=script)
+    out = world("geometry", "-x", "talks", script=script)
     assert out.exit_code == 0, out.output
     assert talkwork.read(world.talk)["visibility"] == "unlisted"
     for bad in ('^date = .*/date = "soon"', '^authors = .*/authors = "me"', '^pages = .*/pages = '):
         before = talkwork.read(world.talk)
-        out = world("geometry", "-t", "talks", script=f"sed -i 's/{bad}/' \"$1\"")  # saved bad, then unchanged: give up
+        out = world("geometry", "-x", "talks", script=f"sed -i 's/{bad}/' \"$1\"")  # saved bad, then unchanged: give up
         assert out.exit_code == 1 and "gave up" in out.output, bad
         assert talkwork.read(world.talk) == before
 
@@ -162,7 +162,7 @@ def test_talk_metadata_reaches_the_review(world, tmp_path):
     inv = state.load()
     inv["items"]["dune/geometry"] = {"dest": "dune/2026/01/02/geometry"}
     state.save(inv)
-    out = world("geometry", "-t", "talks", script="sed -i 's/^venue = .*/venue = \"CM\"/; s/^pages = .*/pages = 9/' \"$1\"")
+    out = world("geometry", "-x", "talks", script="sed -i 's/^venue = .*/venue = \"CM\"/; s/^pages = .*/pages = 9/' \"$1\"")
     assert out.exit_code == 0, out.output
     assert talkwork.read(world.talk)["venue"] == "CM" and talkwork.read(world.talk)["pages"] == 9
     review = state.review("dune/geometry")
@@ -191,10 +191,10 @@ def test_what_paths_and_globs(world):
     assert world("field", "-w", "index.html").exit_code == 0
     assert world.seen.read_text().strip() == str(world.art / "index.html")
     world.seen.unlink()
-    assert world("geometry", "-t", "talks", "-w", "*.org").exit_code == 0
+    assert world("geometry", "-x", "talks", "-w", "*.org").exit_code == 0
     assert world.seen.read_text().strip() == str(world.talk / "geometry.org")
     world.seen.unlink()
-    assert world("geometry", "-t", "posts", "-w", "*.svg").exit_code == 0  # no preview of a figure
+    assert world("geometry", "-x", "posts", "-w", "*.svg").exit_code == 0  # no preview of a figure
     assert world.seen.read_text().strip().endswith("posts/geometry/fig.svg")
 
     out = world("field", "-w", "*.css")
@@ -233,7 +233,7 @@ def test_what_source(world):
 
 def test_edit_sets_attributes_of_any_kind(world):
     """No editor runs: it would leave its mark in world.seen."""
-    both = ["--summary", "New words.", "-k", "a", "-k", "b", "--visibility", "protected", "--access", "edg"]
+    both = ["--summary", "New words.", "-t", "a", "-t", "b", "--visibility", "protected", "--access", "edg"]
     for name in ("talks/geometry", "field", "paper", "posts/geometry"):
         out = world(name, "--title", "New", *both)
         assert out.exit_code == 0 and out.output.startswith("wrote"), out.output

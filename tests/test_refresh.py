@@ -55,7 +55,7 @@ def test_publish_talk_and_doc(world, tmp_path):
     out = world("publish", "geometry", "--no-deploy")
     assert out.exit_code == 1 and "without its PDF" in out.output and talkwork.read(world.talk)["draft"]
     (world.talk / "geometry.pdf").write_bytes(b"%PDF-1.4\n")
-    out = world("publish", "geometry", "-t", "talk", "--no-deploy")
+    out = world("publish", "geometry", "-x", "talk", "--no-deploy")
     assert out.exit_code == 0 and "published talks/dune/2026/01/02/geometry" in out.output, out.output
     data = talkwork.read(world.talk)
     assert "draft" not in data and "geometry.pdf" in data["files"]

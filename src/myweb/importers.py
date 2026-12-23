@@ -387,7 +387,7 @@ def split_ids(sts: list[State], ids: list[str]) -> list[tuple[State, list[str]]]
     for cid in ids:
         in_ = [st.kind.taxon for st, items in have if cid in items]
         if len(in_) != 1:
-            raise MigrationError(f"{cid!r} is a candidate for {', '.join(in_)}: give -t TAXON" if in_
+            raise MigrationError(f"{cid!r} is a candidate for {', '.join(in_)}: give -x TAXON" if in_
                                  else f"no candidate {cid!r}")
     return [(st, mine) for st, items in have if (mine := [c for c in ids if c in items])]
 

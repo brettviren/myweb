@@ -48,11 +48,11 @@ def test_docs(world):
     world.put("copy/response.pdf", "%PDF one")
     world.put("20200304-memo.odt")
     world.put("dune/2023/06/07/fig.png")
-    out = ok(world("migrate", "scan", "-t", "doc", "--from", str(world.old)))
+    out = ok(world("migrate", "scan", "-x", "doc", "--from", str(world.old)))
     assert "docs: 3 candidates, 3 new, 0 changed, 2 need review" in out
     # The old tree is now known, and this taxon is one with an old tree.
-    assert ok(world("migrate", "todo", "-t", "docs")).split() == ["20200304-memo", "copy/response"]
-    assert "title{Response}" not in ok(world("migrate", "fields", "-t", "docs"))
+    assert ok(world("migrate", "todo", "-x", "docs")).split() == ["20200304-memo", "copy/response"]
+    assert "title{Response}" not in ok(world("migrate", "fields", "-x", "docs"))
 
     ok(world("migrate", "resolve", "20200304-memo", "--accept"))
     toml = world.site / "docs/memo/doc.toml"
@@ -62,8 +62,8 @@ def test_docs(world):
 
     world.review("docs", "copy/response", title="The Response", summary="S.", keywords=["a"], authors=["A. Person"],
                  topic_slug="field-response", date="2023-06-07")
-    assert "would migrate copy/response -> docs/copy/field-response" in ok(world("migrate", "run", "-t", "doc", "-n"))
-    assert "docs: 1 duplicate, 2 migrated" in ok(world("migrate", "run", "-t", "doc", "--commit"))
+    assert "would migrate copy/response -> docs/copy/field-response" in ok(world("migrate", "run", "-x", "doc", "-n"))
+    assert "docs: 1 duplicate, 2 migrated" in ok(world("migrate", "run", "-x", "doc", "--commit"))
     data = tomllib.loads((world.site / "docs/copy/field-response/doc.toml").read_text())
     assert data["title"] == "The Response" and data["authors"] == ["A. Person"] and data["tags"] == ["a"]
     assert not git(world.site, "status", "--porcelain", "docs", "migration")
@@ -73,7 +73,7 @@ def test_docs(world):
 
 
 def test_edits_survive_pull(world):
-    ok(world("migrate", "scan", "-t", "doc", "--from", str(world.put("dune/a.odt", "one").parent.parent)))
+    ok(world("migrate", "scan", "-x", "doc", "--from", str(world.put("dune/a.odt", "one").parent.parent)))
     ok(world("migrate", "resolve", "dune/a", "--accept", "--access", "edg"))
     item = world.site / "docs/dune/a"
     assert tomllib.loads((item / "doc.toml").read_text())["access"] == "edg"
@@ -89,7 +89,7 @@ def test_edits_survive_pull(world):
     assert "docs/edg/a" in ok(world("pull", "docs/dune/a", "--from", str(moved)))
     assert not item.exists()
     assert tomllib.loads((world.site / "docs/edg/a/doc.toml").read_text())["title"] == "Mine"
-    assert ok(world("migrate", "todo", "-t", "docs")) == ""
+    assert ok(world("migrate", "todo", "-x", "docs")) == ""
 
 
 def test_artifacts(world):
@@ -100,7 +100,7 @@ def test_artifacts(world):
     world.put("two.html", "<title>Two</title>")
     world.put("img/a.png")
     world.put("img/unused.png")
-    out = ok(world("migrate", "scan", "-t", "artifacts", "--from", str(world.old)))
+    out = ok(world("migrate", "scan", "-x", "artifacts", "--from", str(world.old)))
     assert "3 candidates" in out
     ok(world("migrate", "resolve", "dune/study/index", "one", "-a"))
     study, one = world.site / "artifacts/dune/study", world.site / "artifacts/one"
@@ -155,22 +155,22 @@ def test_artifacts_do_not_nest(world):
     (world.site / "artifacts/dune").mkdir(parents=True)
     (world.site / "artifacts/dune/artifact.toml").write_text('title = "D"\n')
     world.put("dune/x.html")
-    ok(world("migrate", "scan", "-t", "artifact", "--from", str(world.old)))
+    ok(world("migrate", "scan", "-x", "artifact", "--from", str(world.old)))
     assert "dune/x: ambiguous" in ok(world("migrate", "resolve", "dune/x", "--accept"))
     assert "would be inside the artifact dune" in (world.site / "migration/artifacts/MIGRATION.org").read_text()
 
 
 def test_refusals(world):
-    assert "needs one -t" in world("migrate", "scan", "--from", str(world.site)).output
-    assert "no old tree of docs" in world("migrate", "scan", "-t", "docs").output
+    assert "needs one -x" in world("migrate", "scan", "--from", str(world.site)).output
+    assert "no old tree of docs" in world("migrate", "scan", "-x", "docs").output
     assert "no taxon has an old tree" in world("migrate", "run").output
     world.put("a.org", "#+title: A\n")
     world.put("a.html")
     ok(world("migrate", "scan"))
-    ok(world("migrate", "scan", "-t", "artifact", "--from", str(world.old)))
+    ok(world("migrate", "scan", "-x", "artifact", "--from", str(world.old)))
     assert "no candidate 'zz'" in world("migrate", "resolve", "zz", "-a").output
-    assert "give -t TAXON" in world("migrate", "resolve", "a", "-a").output
-    ok(world("migrate", "resolve", "a", "-a", "-t", "post"))
+    assert "give -x TAXON" in world("migrate", "resolve", "a", "-a").output
+    ok(world("migrate", "resolve", "a", "-a", "-x", "post"))
     st = importers.state(world.cfg, "posts")
     assert st.load()["items"]["a"]["status"] == "migrated"
     with pytest.raises(migration.MigrationError):

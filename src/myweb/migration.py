@@ -928,7 +928,7 @@ def report(state: State, inv: dict, guidance: bool = True) -> str:
            f"#+date: {inv.get('scanned', '')}",
            "",
            f"Source: {_home(inv.get('source', ''))}/, "
-           f"written by ~myweb migrate report -t {kind.taxon}~ from ~{where}/inventory.json~ and ~{where}/reviews/~.",
+           f"written by ~myweb migrate report -x {kind.taxon}~ from ~{where}/inventory.json~ and ~{where}/reviews/~.",
            "",
            "| status | count |", "|-"]
     out += [f"| {s} | {n} |" for s, n in sorted(counts.items())]
