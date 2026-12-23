@@ -11,7 +11,7 @@ design.
   myweb.toml              taxa and targets, travels with the dataset
   config/_default/        hugo config common to all targets
   config/<environment>/   per target hugo config (baseURL, ...)
-  archetypes/<taxon>.org  templates for "myweb new" ($title, $date, $slug, ...)
+  archetypes/<taxon>.org  templates for "myweb new" ($title, $date, $slug, $summary, ...)
   themes/plain/           the theme, plain HTML, no JavaScript
   content/<taxon>/<slug>/ one item, a Hugo leaf bundle:
       <slug>.org            source, for taxa rendered by ox-hugo
@@ -214,15 +214,21 @@ myweb edit phlex-gdml-geometry              # a talk: its talk.json, as TOML
 myweb edit field-study -w index.html        # a file of an artifact
 myweb edit geometry -t talks -w source      # a talk's org source
 myweb edit geometry -D dune -w '*.png'      # files of the item geometry in domain dune
+myweb edit gdml -t talk                     # select from the talks with gdml in their path
 #+end_example
 
 ~myweb edit ITEM~ finds ITEM among every taxon of the site and the talks,
 artifacts and docs: the slug of a bundle, the topic of a talk, or the path
 of an artifact or doc below its root, or the end of it, optionally starting
-with the taxon, or a path inside the item.  A name in several taxa is
-refused until ~-t TAXON~ says which (~talk~, ~artifact~ and ~doc~ do for
-the plurals), or ~-D DOMAIN~, the top directory of a talk or of a nested
-artifact or doc, narrows it.
+with the taxon, or a path inside the item.  An ITEM that is none of these is
+a pattern, ignoring case: a part of an item's ~taxon/path~, or a glob for all
+of it, for it less the taxon or for the slug.  ~-t TAXON~ narrows the search,
+as does ~-D DOMAIN~, the top directory of a talk or of a nested artifact or
+doc.  If several items are found they are listed, to select one by number or
+abort.
+
+A taxon may be given in the singular or plural in any command: ~post~ or
+~posts~, ~talk~ or ~talks~.
 
 ~-w WHAT~ says what of the item to edit.  The default, ~metadata~, is for a
 talk, artifact or doc its ~talk.json~, ~artifact.toml~ or ~doc.toml~ shown as
@@ -265,7 +271,8 @@ files not committed (changed, new or deleted, less those git ignores).
 ~-a~ lists every item, ~-u~ only those with uncommitted files.
 
 ~myweb commit ITEM...~ commits only the uncommitted files in the
-directories of the ITEMs (named as for ~myweb edit~, with ~-t~ and ~-D~),
+directories of the ITEMs (named as for ~myweb edit~, with ~-t~ and ~-D~, but
+not by pattern),
 one commit in each dataset holding any of them: the site's or the
 talks'.  ~-a~ instead commits every change of both datasets.  Each is a
 ~datalad save~ in a dataset, else a git commit; ~-m~ gives the message,
@@ -405,8 +412,9 @@ rsync = "hierocles:public_html/"
 * Commands
 
 #+begin_example
-myweb new posts "A Title" -t tag -d 2026-12-31   # draft, TODO in org-agenda
-myweb new notes "TIL" -m "One-liner note."
+myweb new post "A Title" -t tag -d 2026-12-31    # draft, TODO in org-agenda, opened in the editor
+myweb new post "A Title" --summary "What it is about."
+myweb new note "TIL" -m "One-liner note." --no-edit
 myweb new talk "Title" -D <domain>               # org-beamer source and draft talk.json
 myweb new artifact|doc <file>  # add a file, see "Adding an artifact or a doc"
 myweb edit <item> [-t taxon] [-D domain] [-w metadata|source|path|glob]  # see "Editing"

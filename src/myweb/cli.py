@@ -109,14 +109,12 @@ NEW_ONLY = {
     "--deadline": ("bundle",),
     "--message": ("bundle",),
     "--title": FILE_KINDS,
-    "--summary": (*FILE_KINDS, "talk"),
     "--author": ("doc", "talk"),
     "--audience": (*FILE_KINDS, "talk"),
     "--visibility": (*FILE_KINDS, "talk"),
     "--access": (*FILE_KINDS, "talk"),
     "--draft": FILE_KINDS,
     "--domain": (*FILE_KINDS, "talk"),
-    "--no-edit": (*FILE_KINDS, "talk"),
 }
 
 
@@ -141,7 +139,7 @@ def _open(cfg: Config, path: Path) -> None:
 @click.option("--date", "date_opt", callback=_date, metavar="YYYY-MM-DD",
               help="The item's date, default today.  A talk's date is also in its path.")
 @click.option("--title", "title_opt", help="The title of a FILE, which the editor otherwise asks for.")
-@click.option("--summary", help="A sentence or two for listings and search.")
+@click.option("--summary", help="A sentence or two for listings and search.  It starts the text of an org item.")
 @click.option("--author", "authors", multiple=True,
               help="An author of a doc or talk, may repeat.  A talk's default is from its setupfile.")
 @click.option("--audience", type=click.Choice(fileitems.AUDIENCES),
@@ -155,20 +153,20 @@ def _open(cfg: Config, path: Path) -> None:
               help="Add a TODO with this deadline to an org item and put it in org-agenda.")
 @click.option("-m", "--message", default="", help="Initial body text of an org item, eg a whole note.")
 @click.option("--no-edit", is_flag=True,
-              help="Do not open your editor: on a FILE's attributes, or on a talk's source.")
+              help="Do not open your editor: on a FILE's attributes, or on the source of a talk or org item.")
 @pass_config
 def new(cfg: Config, taxon, title, tags, slug, domain, date_opt, title_opt, summary, authors,
         audience, visibility, access, draft, deadline, message, no_edit):
     """Create a new item of TAXON from TITLE or FILE.
 
-    TAXON is a taxon of the site (posts, notes, ...), talk, artifact or
-    doc; plurals do too.  An item goes in the taxon's directory as
+    TAXON is a taxon of the site (posts, notes, ...), talks, artifacts or
+    docs, in the singular or plural.  An item goes in the taxon's directory as
     [DOMAIN/]SLUG, the slug made from the title or file name unless --slug
     gives it.  Options are for every kind of item unless their help says
     otherwise.
 
     For an org taxon, TITLE starts a draft org item from the taxon's
-    archetype.
+    archetype, which your editor opens.
 
     For talk, TITLE starts a draft talk at DOMAIN/YYYY/MM/DD/SLUG of the
     talks dataset: an org-beamer source, which your editor opens, and its
@@ -184,19 +182,22 @@ def new(cfg: Config, taxon, title, tags, slug, domain, date_opt, title_opt, summ
         taxon, kind = authoring.kind_of(cfg, taxon)
     except ERRORS as err:
         fail(err)
-    given = {"--deadline": deadline, "--message": message, "--title": title_opt, "--summary": summary,
+    given = {"--deadline": deadline, "--message": message, "--title": title_opt,
              "--author": authors, "--audience": audience, "--visibility": visibility, "--access": access,
-             "--draft": draft, "--domain": domain, "--no-edit": no_edit}
+             "--draft": draft, "--domain": domain}
     if wrong := [o for o, v in given.items() if v and kind not in NEW_ONLY[o]]:
         fail(click.UsageError(f"{', '.join(wrong)} not for {kind if kind != 'bundle' else 'org item'}s"))
     attrs = {"summary": summary, "authors": list(authors), "audience": audience, "visibility": visibility,
              "access": access}
     try:
         if kind == "bundle":
-            made = authoring.new(cfg, taxon, title, list(tags), deadline, message, slug, date_opt)
+            made = authoring.new(cfg, taxon, title, list(tags), deadline, message, slug, date_opt,
+                                 summary=summary or "")
             click.echo(made.bundle.source)
             if deadline and not made.in_agenda:
                 click.echo("note: Emacs did not answer, " + agenda.instructions(made.bundle.source), err=True)
+            if not no_edit:
+                _open(cfg, made.bundle.source)
             return
         if kind == "talk":
             attrs["keywords"] = list(tags)
@@ -214,9 +215,31 @@ def new(cfg: Config, taxon, title, tags, slug, domain, date_opt, title_opt, summ
         fail(err)
 
 
+def _choose(found: list[itemediting.Item]) -> itemediting.Item:
+    """The one of FOUND the user selects from a list, if more than one."""
+    if len(found) == 1:
+        return found[0]
+    names = max(len(i.name) for i in found)
+    for num, item in enumerate(found, 1):
+        click.echo(f"{num:>{len(str(len(found)))}}  {item.name:{names}}  {itemediting.title(item)}".rstrip(), err=True)
+
+    def pick(text: str) -> itemediting.Item | None:
+        if text.strip().lower() in ("q", ""):
+            return None
+        if text.strip().isdecimal() and 1 <= int(text) <= len(found):
+            return found[int(text) - 1]
+        raise click.UsageError(f"give a number from 1 to {len(found)}, or q")
+
+    chosen = click.prompt(f"Item to edit, 1-{len(found)}, or q to abort", default="q", show_default=False,
+                          value_proc=pick, err=True)
+    if chosen is None:
+        raise click.Abort()
+    return chosen
+
+
 @cli.command(no_args_is_help=True)
 @click.argument("item")
-@click.option("-t", "--taxon", help="Look only in this taxon, needed if ITEM is in several.")
+@click.option("-t", "--taxon", help="Look only in this taxon, singular or plural.")
 @click.option("-D", "--domain", default=None,
               help="Look only in this domain, the top directory of a talk or of a nested artifact or doc.")
 @click.option("-w", "--what", default=itemediting.METADATA, show_default=True,
@@ -230,8 +253,10 @@ def edit(cfg: Config, item, taxon, domain, what, no_browser):
     ITEM is the slug of an item of any taxon (an org item, a talk, an
     artifact or a doc), or the path of one below its taxon's directory or
     the end of that path; any of them may start with the taxon.  It may also
-    be a path in the item.  If more than one item matches, narrow the search
-    with -t or -D.
+    be a path in the item.  If it is none of these it is a pattern, ignoring
+    case: a part of that path, or a glob ('*', '?', '[...]') for all of it or
+    for the slug.  -t and -D narrow the search.  If more than one item is
+    found, you select one from a list, or abort.
 
     WHAT is "metadata" (the default), "source", or a path or glob relative to
     the item's directory, eg '*.org' or index.html.  The metadata of a talk,
@@ -246,7 +271,7 @@ def edit(cfg: Config, item, taxon, domain, what, no_browser):
     each save; any other editor is waited for, then the item is exported.
     """
     try:
-        found = itemediting.find(cfg, item, taxon, domain)
+        found = _choose(itemediting.search(cfg, item, taxon, domain))
         if what == itemediting.METADATA and found.bundle is None:
             where = itemediting.edit_metadata(cfg, found)
             click.echo("wrote " + ", ".join(where) if where else "unchanged")
@@ -324,7 +349,7 @@ def status(cfg: Config, tag, taxa, every, uncommitted):
 def commit(cfg: Config, items, every, taxon, domain, message, dry_run):
     """Commit the uncommitted files of ITEMS, or with -a, of everything.
 
-    ITEMS are named as for "myweb edit".  Only the files in their
+    ITEMS are named as for "myweb edit", but not by pattern.  Only the files in their
     directories are committed: one commit in each dataset holding any of
     them, the site's or the talks', with datalad save if it is a dataset.
     "myweb status -u" lists the items with files not committed.

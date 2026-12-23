@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import orgmeta
 from .orgsource import slugify  # noqa: F401  (re-exported)
-from .config import Config, ConfigError, Taxon
+from .config import Config, ConfigError, Taxon, match_name
 
 
 @dataclass
@@ -100,6 +100,7 @@ def find(cfg: Config, spec: str) -> Bundle:
                     return bundle
         raise ConfigError(f"{spec} is not a bundle of any taxon")
     taxon_name, _, slug = spec.rpartition("/")
+    taxon_name = match_name(taxon_name, cfg.taxa) or taxon_name
     hits = [
         b
         for b in bundles(cfg, [taxon_name] if taxon_name else None)

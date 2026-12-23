@@ -20,11 +20,18 @@ class Created:
     in_agenda: bool = False
 
 
+#: Where an archetype's summary goes, if it has no $summary.
+SUMMARY_PLACEHOLDER = "Summary sentence."
+
+
 def archetype(cfg: Config, taxon: Taxon) -> Template:
     adir = cfg.site / "archetypes"
     for name in (f"{taxon.name}.org", f"default-{taxon.render}.org", "default.org"):
         if (adir / name).exists():
-            return Template((adir / name).read_text())
+            text = (adir / name).read_text()
+            if "summary" not in Template(text).get_identifiers():
+                text = text.replace(SUMMARY_PLACEHOLDER, "$summary", 1)
+            return Template(text)
     raise ConfigError(f"no archetype for {taxon.name} in {adir}")
 
 
@@ -42,7 +49,11 @@ def new(
     body: str = "",
     slug: str | None = None,
     today: date | None = None,
+    summary: str = "",
 ) -> Created:
+    """Start a draft org item of TAXON_NAME from its archetype.  SUMMARY
+    goes where the archetype has $summary or the placeholder sentence, else
+    is the first paragraph of the body."""
     taxon = cfg.taxon(taxon_name)
     slug = slug or slugify(title)
     if not slug:
@@ -51,13 +62,17 @@ def new(
     if bundle.path.exists():
         raise ConfigError(f"{bundle.name} already exists: {bundle.path}")
     today = today or date.today()
-    text = archetype(cfg, taxon).safe_substitute(
+    template = archetype(cfg, taxon)
+    if summary and "summary" not in template.get_identifiers():
+        body = f"{summary}\n\n{body}".rstrip()
+    text = template.safe_substitute(
         title=title,
         date=today.isoformat(),
         slug=slug,
         section=taxon.section,
         tags=" ".join(tags or []),
         body=body,
+        summary=summary or SUMMARY_PLACEHOLDER,
     )
     if deadline:
         text = text.rstrip("\n") + (

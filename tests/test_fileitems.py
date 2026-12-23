@@ -128,16 +128,39 @@ def test_new_refusals(run, site, tmp_path):
     assert inside.exit_code == 1 and "inside artifact" in inside.output
     assert "is not a file" in run("doc", str(tmp_path), "--no-edit").output
     assert "--author not for artifacts" in run("artifact", str(page), "--slug", "z", "--no-edit", "--author", "A").output
-    assert "--summary not for org items" in run("posts", "A title", "--summary", "S").output
+    assert "--audience not for org items" in run("posts", "A title", "--audience", "work").output
     assert "--message not for docs" in run("doc", str(page), "-m", "text").output
     assert "unknown taxon" in run("nonesuch", "A title").output
 
 
 def test_taxa_still_take_titles(run, site):
-    out = run("posts", "A title")
+    out = run("posts", "A title", "--no-edit")
     assert out.exit_code == 0 and (site / "content/posts/a-title/a-title.org").exists()
-    out = run("posts", "Dated", "--date", "2026-01-02", "--slug", "d")
+    out = run("posts", "Dated", "--date", "2026-01-02", "--slug", "d", "--no-edit")
     assert out.exit_code == 0 and "2026-01-02" in (site / "content/posts/d/d.org").read_text()
+
+
+def test_new_org_item_opens_its_source(run, site, tmp_path):
+    out = run("post", "A title", edit=f'echo "$1" > {tmp_path}/seen')
+    source = site / "content/posts/a-title/a-title.org"
+    assert out.exit_code == 0 and out.output.strip() == str(source), out.output
+    assert (tmp_path / "seen").read_text().strip() == str(source)
+
+
+def test_org_item_summary(run, site):
+    def text(slug, *args):
+        out = run("post", slug, "--no-edit", *args)
+        assert out.exit_code == 0, out.output
+        return (site / f"content/posts/{slug}/{slug}.org").read_text()
+
+    # No place for it in the archetype: it starts the body.
+    assert text("a", "--summary", "About $x.", "-m", "More.").endswith("\n\nAbout $x.\n\nMore.\n")
+    arch = site / "archetypes/default.org"
+    for place in ("Summary sentence.", "$summary"):
+        arch.write_text(f"#+title: $title\n\n{place}\n\n#+hugo: more\n\n$body\n")
+        slug = "b" if place[0] == "S" else "c"
+        assert "\n\nAbout.\n\n#+hugo: more\n\nMore.\n" in text(slug, "--summary", "About.", "-m", "More.")
+        assert "\n\nSummary sentence.\n\n#+hugo: more\n" in text(slug * 2)
 
 
 def test_plural_taxon_names(run, site, tmp_path):

@@ -8,7 +8,7 @@ from click.testing import CliRunner
 from conftest import add_post, fake_editor
 from myweb import artifacts, docs, itemedit, talkwork, tomlwrite
 from myweb.cli import cli
-from myweb.config import load
+from myweb.config import ConfigError, load, match_name
 
 
 def test_tomlwrite_round_trip():
@@ -46,22 +46,60 @@ def world(site, tmp_path, monkeypatch):
     (doc / "paper.pdf").write_text("%PDF")
     seen = tmp_path / "seen"
 
-    def run(*args, script=None):
+    def run(*args, script=None, input=None):
         monkeypatch.setenv("EDITOR", fake_editor(tmp_path, script or f'echo "$1" >> {seen}'))
-        return CliRunner().invoke(cli, ["-c", str(conf), "edit", *args])
+        return CliRunner().invoke(cli, ["-c", str(conf), "edit", *args], input=input)
 
     run.talk, run.art, run.doc, run.seen, run.site = talk, art, doc, seen, site
     return run
 
 
-def test_collisions_need_a_taxon(world):
-    out = world("geometry", "--no-browser")
-    assert out.exit_code == 1 and "several taxa: posts/geometry, talks/dune/2026/01/02/geometry" in out.output
-    assert "-t TAXON" in out.output
+def test_several_are_selected_from(world):
+    talk = "talks/dune/2026/01/02/geometry"
+    for answer in ("q\n", "\n", ""):
+        out = world("geometry", input=answer)
+        assert out.exit_code == 1 and "Aborted" in out.output, out.output
+        assert "1  posts/geometry" in out.output and f"2  {talk}" in out.output and "Geometry" in out.output
+        assert not world.seen.exists()
+    out = world("geometry", "-w", "source", input="3\nx\n2\n")  # asked again after a mistake
+    assert out.exit_code == 0 and out.output.count("from 1 to 2") == 2, out.output
+    assert world.seen.read_text().strip() == str(world.talk / "geometry.org")
+
+
+@pytest.mark.parametrize("pattern, taxon, names", [
+    ("GEOM", None, ["posts/geometry", "talks/dune/2026/01/02/geometry"]),
+    ("geom", "post", ["posts/geometry"]), ("geom", "talk", ["talks/dune/2026/01/02/geometry"]),
+    ("post/geom", None, ["posts/geometry"]), ("dune", None, ["talks/dune/2026/01/02/geometry", "docs/dune/paper"]),
+    ("f*d", None, ["artifacts/field"]), ("dune/*", "docs", ["docs/dune/paper"]), ("*/p?per", None, ["docs/dune/paper"]),
+    ("geometry", "posts", ["posts/geometry"]),
+])
+def test_search_by_pattern(world, pattern, taxon, names):
+    cfg = load(world.site.parent / "config.toml", world.site)
+    add_post(cfg, "geometry-two")  # an exact name is not taken as a pattern
+    if pattern.lower().endswith("geom") and taxon != "talk":
+        names = ["posts/geometry", "posts/geometry-two", *names[1:]]
+    assert [i.name for i in itemedit.search(cfg, pattern, taxon)] == names
+
+
+def test_pattern_edits_but_find_wants_a_name(world):
+    out = world("fiel", "-w", "source")
+    assert out.exit_code == 0 and world.seen.read_text().strip() == str(world.art / "index.html")
+    assert "no item 'nonesuch'" in world("nonesuch").output
+    cfg = load(world.site.parent / "config.toml", world.site)
+    with pytest.raises(ConfigError, match="no item"):
+        itemedit.find(cfg, "fiel")
+    with pytest.raises(ConfigError, match="several taxa.*-t TAXON"):
+        itemedit.find(cfg, "geometry")
+
+
+def test_taxon_in_singular_or_plural(world):
     for taxon in ("talks", "talk"):
         out = world("geometry", "-t", taxon)
         assert out.exit_code == 0 and out.output.strip() == "unchanged", out.output
     assert world("geometry", "-t", "nonesuch").exit_code == 1
+    known = ["posts", "about", "category"]
+    assert [match_name(n, known) for n in ("post", "posts", "about", "categories", "pos", "")] == [
+        "posts", "posts", "about", "category", "", ""]
 
 
 @pytest.mark.parametrize("name, taxon", [

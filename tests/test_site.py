@@ -24,6 +24,7 @@ def test_find(cfg):
     path = add_post(cfg, "alpha")
     assert find(cfg, "alpha").path == path
     assert find(cfg, "posts/alpha").path == path
+    assert find(cfg, "post/alpha").path == path
     assert find(cfg, str(path / "alpha.org")).path == path
     with pytest.raises(ConfigError):
         find(cfg, "beta")

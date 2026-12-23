@@ -48,6 +48,18 @@ def expand(path: str | Path) -> Path:
     return Path(os.path.expandvars(str(path))).expanduser()
 
 
+def _plurals(word: str) -> set[str]:
+    return {word + "s", word + "es"} | ({word[:-1] + "ies"} if word.endswith("y") else set())
+
+
+def match_name(name: str, known) -> str:
+    """The one of KNOWN that is NAME, or its singular or plural, else ""."""
+    known = list(known)
+    if name in known:
+        return name
+    return next((k for k in known if k in _plurals(name) or name in _plurals(k)), "")
+
+
 @dataclass
 class Taxon:
     name: str
@@ -138,12 +150,11 @@ class Config:
         return self.site / "content"
 
     def taxon(self, name: str) -> Taxon:
-        try:
-            return self.taxa[name]
-        except KeyError:
-            raise ConfigError(
-                f"unknown taxon {name!r}, known: {', '.join(self.taxa)}"
-            ) from None
+        """The taxon called NAME, in the singular or plural."""
+        found = match_name(name, self.taxa)
+        if not found:
+            raise ConfigError(f"unknown taxon {name!r}, known: {', '.join(self.taxa)}")
+        return self.taxa[found]
 
     def target(self, name: str) -> Target:
         try:
