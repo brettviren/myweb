@@ -481,7 +481,7 @@ def _describe(st: Settings, peer: Peer, repo: Path, stages: dict) -> list[Confli
                 fix = [f"install {rel} (myweb sync --clone {peer.name}), then sync again"]
             elif not _contains(sub, theirs[1]):
                 fix = [f"sync {rel} first, it lacks {peer.name}'s {_short(theirs[1])}: "
-                       f"myweb sync {peer.name} -d {rel}, then sync again"]
+                       f"myweb sync {peer.name} --dataset {rel}, then sync again"]
             else:
                 # The subdataset is checked out at what lacks this host's own.
                 fix = [f"merge this host's commit in {rel}: cd {sub} && git merge {_short(ours[1])}",

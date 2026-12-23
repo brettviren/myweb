@@ -96,3 +96,27 @@ def test_pull_created_file(world, tmp_path):
     assert "was not migrated" in world("pull", "posts/p").output
     assert "was not migrated" in world("pull", "geometry").output
     assert json.loads((world.talk / "talk.json").read_text())["topic"] == "geometry"
+
+
+def test_ids_and_check_find_org_items(world, tmp_path):
+    for slug in ("geometry", "other"):  # the first the name of the talk too
+        path = world.site / "content/posts" / slug
+        path.mkdir(parents=True)
+        (path / f"{slug}.org").write_text(f"#+title: {slug}\n\n* Head of {slug}\n")
+    out = world("ids", "geometry", "-n")
+    assert out.exit_code == 0 and out.output.split()[0] == "posts/geometry:", out.output
+    assert world("ids", "-a", "-n", "-x", "post").output.count("#head-of-") == 2
+    assert world("ids", "-a", "-n", "-x", "talks").output == ""
+    assert "not both" in world("ids", "other", "-a").output
+    assert "name ITEMS" in world("ids", "-x", "posts").output
+    for command in ("ids", "check"):
+        out = world(command, "geometry", "-x", "talk")
+        assert out.exit_code == 1 and "talks/dune/2026/01/02/geometry is not an org item" in out.output
+        assert "no item 'other' in domain dune" in world(command, "other", "-D", "dune").output
+    assert "CUSTOM_ID" not in (world.site / "content/posts/other/other.org").read_text()
+
+
+def test_create_date_and_deadline(world):
+    assert world("create", "post", "Dated", "-d", "2026-01-02", "--deadline", "2026-03-04", "--no-edit").exit_code == 0
+    text = (world.site / "content/posts/dated/dated.org").read_text()
+    assert "2026-01-02" in text.partition("\n* ")[0] and "DEADLINE: <2026-03-04" in text

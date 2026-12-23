@@ -25,3 +25,13 @@ def test_install_sync_cli(site, tmp_path):
     assert "enable --now myweb-sync.timer" in out.output
     out = CliRunner().invoke(cli, ["-c", str(conf), "install", "git", "--sync"])
     assert out.exit_code == 1 and "not git hooks" in out.output
+
+
+def test_dry_run_only_prints(site, tmp_path):
+    conf = tmp_path / "c.toml"
+    conf.write_text(f'site = "{site}"\n')
+    unitdir = tmp_path / "units"
+    for extra in (["--target", "all"], ["--sync"]):
+        out = CliRunner().invoke(cli, ["-c", str(conf), "install", "systemd", "-n", "--unitdir", str(unitdir), *extra])
+        assert out.exit_code == 0 and "OnCalendar=" in out.output, out.output
+    assert not unitdir.exists()

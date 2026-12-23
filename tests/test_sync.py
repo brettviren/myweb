@@ -176,7 +176,7 @@ def test_unsettled_pointer_says_how_to_fix(hokum, haiku):
     (c,) = res.details
     assert "subdataset talks" in c.what and "neither contains the other" in c.what
     assert c.fix == [f"sync talks first, it lacks haiku's {git(haiku.root / 'talks', 'rev-parse', 'HEAD')[:8]}: "
-                     "myweb sync haiku -d talks, then sync again"]
+                     "myweb sync haiku --dataset talks, then sync again"]
     assert git(hokum, "status", "--short") == ""
 
 
@@ -270,13 +270,16 @@ def test_cli_one_off_peer_and_exit_status(hokum, haiku, tmp_path):
     conf.write_text(f'site = "{tmp_path}/no-site"\n[sync]\nroot = "{haiku.root}"\n')
     runner = CliRunner()
     (haiku.root / "talks/n.txt").write_text("n\n")
+    out = runner.invoke(cli, ["-c", str(conf), "sync", str(hokum), "--no-commit"])
+    assert out.exit_code == 0 and "saved" not in out.output, out.output
+    assert git(haiku.root / "talks", "status", "--porcelain") == "?? n.txt"
     out = runner.invoke(cli, ["-c", str(conf), "sync", str(hokum)])  # a path is a URL
     assert out.exit_code == 0, out.output
     assert "saved" in out.output and "(" + str(hokum) + ")" in out.output
     (haiku.root / "talks/talks.txt").write_text("1\n")
     commit(hokum / "talks", {"talks.txt": "2\n"})
-    runner.invoke(cli, ["-c", str(conf), "sync", str(hokum), "-d", "talks", "--push"])
-    out = runner.invoke(cli, ["-c", str(conf), "sync", str(hokum), "-d", "talks"])
+    runner.invoke(cli, ["-c", str(conf), "sync", str(hokum), "--dataset", "talks", "--push"])
+    out = runner.invoke(cli, ["-c", str(conf), "sync", str(hokum), "--dataset", "talks"])
     assert out.exit_code == 1 and "talks.txt" in out.output and "merge undone" in out.output
     out = runner.invoke(cli, ["-c", str(conf), "sync"])
     assert out.exit_code == 1 and "no peers" in out.output

@@ -102,7 +102,7 @@ def test_artifacts(world):
     world.put("img/unused.png")
     out = ok(world("migrate", "scan", "-x", "artifacts", "--from", str(world.old)))
     assert "3 candidates" in out
-    ok(world("migrate", "resolve", "dune/study/index", "one", "-a"))
+    ok(world("migrate", "resolve", "dune/study/index", "one", "--accept"))
     study, one = world.site / "artifacts/dune/study", world.site / "artifacts/one"
     assert sorted(p.relative_to(study).as_posix() for p in study.rglob("*") if p.is_file()) == [
         "artifact.toml", "index.html", "js/app.js", "sub/page.html"]
@@ -113,8 +113,9 @@ def test_artifacts(world):
     ok(world("migrate", "resolve", "two", "--material"))
     ok(world("migrate", "run", "one", "--redo"))
     assert (one / "two.html").exists()
-    ok(world("migrate", "resolve", "one", "--reject", "--remove"))
+    ok(world("migrate", "resolve", "one", "--reject", "--remove", "-m", "Not mine."))
     assert not one.exists()
+    assert "Not mine." in (world.site / "migration/artifacts/MIGRATION.org").read_text()
 
 
 def test_org_items(world):
@@ -168,9 +169,9 @@ def test_refusals(world):
     world.put("a.html")
     ok(world("migrate", "scan"))
     ok(world("migrate", "scan", "-x", "artifact", "--from", str(world.old)))
-    assert "no candidate 'zz'" in world("migrate", "resolve", "zz", "-a").output
-    assert "give -x TAXON" in world("migrate", "resolve", "a", "-a").output
-    ok(world("migrate", "resolve", "a", "-a", "-x", "post"))
+    assert "no candidate 'zz'" in world("migrate", "resolve", "zz", "--accept").output
+    assert "give -x TAXON" in world("migrate", "resolve", "a", "--accept").output
+    ok(world("migrate", "resolve", "a", "--accept", "-x", "post"))
     st = importers.state(world.cfg, "posts")
     assert st.load()["items"]["a"]["status"] == "migrated"
     with pytest.raises(migration.MigrationError):

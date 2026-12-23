@@ -32,7 +32,6 @@ from . import (
     migration,
     refresh as refreshing,
     server,
-    site as sites,
     siteindex,
     status as statusing,
     sync as syncing,
@@ -125,6 +124,9 @@ where_options = _options(
     click.option("-D", "--domain", default=None,
                  help="Look only in this domain, the top directory of a talk or of a nested artifact or doc."),
 )
+#: Which items to show.
+domain_option = click.option("-D", "--domain", help="Only items in this domain, the top directory of a talk or of a "
+                                                    "nested artifact or doc.")
 #: The attributes "create" and "edit" can give an item.
 summary_option = click.option("--summary", callback=_text,
                               help='A sentence or two for listings and search; "-" reads it from stdin.')
@@ -177,7 +179,7 @@ def _open(cfg: Config, path: Path) -> None:
 @click.option("-D", "--domain", default="",
               help="Put the item in this top directory of the taxon, whose settings ([<taxon>.group.<domain>] "
                    "of myweb.toml) are its defaults.  Needed by a talk, optional for an artifact or doc.")
-@click.option("--date", "date_opt", callback=_date, metavar="YYYY-MM-DD",
+@click.option("-d", "--date", "date_opt", callback=_date, metavar="YYYY-MM-DD",
               help="The item's date, default today.  A talk's date is also in its path.")
 @click.option("-T", "--title", "title_opt", help="The title of a FILE, which the editor otherwise asks for.")
 @summary_option
@@ -185,7 +187,7 @@ def _open(cfg: Config, path: Path) -> None:
               help="An author of a doc or talk, may repeat.  A talk's default is from its setupfile.")
 @access_options
 @click.option("--draft", is_flag=True, help="Mark a FILE draft, out of builds without --drafts.")
-@click.option("-d", "--deadline", callback=_date, metavar="YYYY-MM-DD",
+@click.option("--deadline", callback=_date, metavar="YYYY-MM-DD",
               help="Add a TODO with this deadline to an org item and put it in org-agenda.")
 @click.option("-m", "--message", default="", help="Initial body text of an org item, eg a whole note.")
 @click.option("--no-edit", is_flag=True,
@@ -282,7 +284,7 @@ def _choose(found: list[itemediting.Item]) -> itemediting.Item:
 @click.option("--no-browser", is_flag=True, help="Do not open a browser on the preview of an org item.")
 @click.option("-T", "--title")
 @click.option("--subtitle", help="Of a talk.")
-@click.option("--date", "date_opt", callback=_date, metavar="YYYY-MM-DD", help="Not of a talk, whose path has it.")
+@click.option("-d", "--date", "date_opt", callback=_date, metavar="YYYY-MM-DD", help="Not of a talk, whose path has it.")
 @click.option("--author", "authors", multiple=True, help="An author of a doc or talk, may repeat; replaces them all.")
 @click.option("-t", "--tag", "tags", multiple=True, help="A tag (a talk's keyword), may repeat; replaces them all.")
 @summary_option
@@ -367,7 +369,7 @@ def edit(cfg: Config, item, taxon, domain, what, no_browser, date_opt, authors, 
 @click.argument("patterns", metavar="[PATTERN]...", nargs=-1)
 @click.option("-a", "--all", "every", is_flag=True, help="List all items.")
 @click.option("-x", "--taxon", "taxa", multiple=True, help="Only items of this taxon, singular or plural; may repeat.")
-@click.option("-D", "--domain", help="Only items in this domain, the top directory of a talk or of a nested artifact or doc.")
+@domain_option
 @click.option("-t", "--tag", "tags", multiple=True, help="Only items with this tag (a talk's keyword); with all if repeated.")
 @click.option("--audience", type=click.Choice(fileitems.AUDIENCES), help="Only items for this audience.")
 @click.option("--visibility", type=click.Choice(fileitems.VISIBILITIES), help="Only items of this visibility.")
@@ -377,7 +379,7 @@ def edit(cfg: Config, item, taxon, domain, what, no_browser, date_opt, authors, 
 @click.option("--until", callback=_date, metavar="YYYY-MM-DD", help="Only items dated then or earlier.")
 @click.option("-s", "--sort", type=click.Choice(list(listing.SORTS)), help="Order by this.  Default name.")
 @click.option("-r", "--reverse", is_flag=True, help="Reverse the order.")
-@click.option("-n", "--limit", type=click.IntRange(min=1), help="At most this many items (of each group).")
+@click.option("-l", "--limit", type=click.IntRange(min=1), help="At most this many items (of each group).")
 @click.option("-g", "--group", type=click.Choice(list(listing.GROUPS)), help="Under headings by this, with counts.")
 @click.option("-c", "--columns", help='Columns of the table, comma separated; starting with "+", add to the default.  '
                                       f'Any of {", ".join(listing.COLUMNS)}.')
@@ -438,10 +440,11 @@ def list_(cfg: Config, patterns, every, sort, reverse, limit, group, columns, fm
 @click.option("-t", "--tag", help="Only items with this tag (a talk's keyword).")
 @click.option("-x", "--taxon", "taxa", multiple=True,
               help="Only items of this taxon (a taxon of the site, talks, artifacts or docs), may repeat.")
+@domain_option
 @click.option("-a", "--all", "every", is_flag=True, help="All items, not only drafts.")
 @click.option("-u", "--uncommitted", is_flag=True, help="Only items with files not committed, drafts or not.")
 @pass_config
-def status(cfg: Config, tag, taxa, every, uncommitted):
+def status(cfg: Config, tag, taxa, domain, every, uncommitted):
     """List draft items of every taxon with their deadline, size and state.
 
     FLAGS are D for a draft, S for an org item whose export is stale and U
@@ -451,7 +454,7 @@ def status(cfg: Config, tag, taxa, every, uncommitted):
     with its visibility if not public.
     """
     try:
-        rows = statusing.rows(cfg, list(taxa) or None, tag, drafts_only=not (every or uncommitted))
+        rows = statusing.rows(cfg, list(taxa) or None, tag, drafts_only=not (every or uncommitted), domain=domain)
     except ERRORS as err:
         fail(err)
     if uncommitted:
@@ -466,8 +469,7 @@ def status(cfg: Config, tag, taxa, every, uncommitted):
 @click.argument("items", nargs=-1)
 @click.option("-a", "--all", "every", is_flag=True,
               help="Commit every change of the site and talks datasets, not only of ITEMS.")
-@click.option("-x", "--taxon", help="Look for ITEMS only in this taxon.")
-@click.option("-D", "--domain", default=None, help="Look for ITEMS only in this domain.")
+@where_options
 @click.option("-m", "--message", default="", help="The commit message, default one naming the items.")
 @click.option("-n", "--dry-run", is_flag=True, help="Only list the files that would be committed.")
 @pass_config
@@ -538,7 +540,7 @@ def refresh(cfg: Config, items, every, taxon, domain, dry_run, commit):
 @cli.command(no_args_is_help=True)
 @click.argument("item")
 @where_options
-@click.option("-f", "--from", "src", type=click.Path(exists=True, path_type=Path),
+@click.option("--from", "src", type=click.Path(exists=True, path_type=Path),
               help="Where it is now, if it moved: a file or directory.")
 @commit_option
 @pass_config
@@ -565,15 +567,17 @@ def pull(cfg: Config, item, taxon, domain, src, commit):
 
 @cli.command(no_args_is_help=True)
 @click.argument("item")
+@where_options
 @click.option("--target", "target_name", default="local", show_default=True)
 @pass_config
-def check(cfg: Config, item, target_name):
+def check(cfg: Config, item, taxon, domain, target_name):
     """Export and build ITEM to a check stage, then check it for problems.
 
+    ITEM is an org item, named as for "myweb edit" but not by pattern.
     The report is also saved as .check.txt in the item's bundle.
     """
     try:
-        bundle = sites.find(cfg, item)
+        bundle = itemediting.find(cfg, item, taxon, domain, org=True).bundle
         report = checking.check(cfg, bundle, cfg.target(target_name))
     except ERRORS as err:
         fail(err)
@@ -584,21 +588,28 @@ def check(cfg: Config, item, target_name):
 
 @cli.command(no_args_is_help=True)
 @click.argument("items", nargs=-1)
-@click.option("-a", "--all", "every", is_flag=True, help="All items.")
+@click.option("-a", "--all", "every", is_flag=True, help="Every org item, or those of -x and -D.")
+@where_options
 @click.option("-n", "--dry-run", is_flag=True, help="Only say what would change.")
 @click.option("--commit", is_flag=True, help="Save the changed sources with git.")
 @pass_config
-def ids(cfg: Config, items, every, dry_run, commit):
+def ids(cfg: Config, items, every, taxon, domain, dry_run, commit):
     """Give every headline of ITEMS a CUSTOM_ID, a slug of its heading.
 
     These become the HTML anchors of sections.  Existing ids are kept
     except org's generated "org1234abc" ones, which are replaced.
-    "publish" does this itself.
+    "publish" does this itself.  ITEMS are org items, named as for
+    "myweb edit" but not by pattern.
     """
+    if bool(items) == every:
+        fail(click.UsageError("name ITEMS or give --all" + (", not both" if every else "")))
     try:
-        todo = sites.bundles(cfg) if every else [sites.find(cfg, i) for i in items]
+        if every:
+            found = itemediting.items(cfg, taxon and itemediting.canonical(cfg, taxon), domain)
+        else:
+            found = [itemediting.find(cfg, i, taxon, domain, org=True) for i in items]
         changed = []
-        for bundle in todo:
+        for bundle in (i.bundle for i in found if i.bundle):
             made = authoring.ensure_ids(bundle, dry_run=dry_run)
             for title, ident in made:
                 click.echo(f"{bundle.name}: #{ident}  {title}")
@@ -675,8 +686,8 @@ def build(cfg: Config, target_name, drafts, no_export, quiet):
 @cli.command("deploy", no_args_is_help=True)
 @click.argument("target_names", nargs=-1)
 @click.option("-a", "--all", "every", is_flag=True, help="Deploy the configured publish_targets.")
-@click.option("-d", "--dest", type=click.Path(file_okay=False, path_type=Path), help="Local directory instead of the target's dest.")
-@click.option("-r", "--rsync", "remote", help="rsync destination (host:path) instead of the target's.")
+@click.option("--dest", type=click.Path(file_okay=False, path_type=Path), help="Local directory instead of the target's dest.")
+@click.option("--rsync", "remote", help="rsync destination (host:path) instead of the target's.")
 @click.option("--drafts", is_flag=True, help="Include drafts.")
 @click.option("--no-export", is_flag=True, help="Do not export stale ox-hugo items first.")
 @click.option("-q", "--quiet", is_flag=True)
@@ -745,23 +756,23 @@ def _sync_report(peer: syncing.Peer, res: syncing.Result, quiet: bool) -> None:
 @cli.command("sync")
 @click.argument("peers", nargs=-1)
 @click.option("--content/--no-content", default=None, help="Exchange annexed file content, not only history.  Default yes.")
-@click.option("-d", "--dataset", "datasets", multiple=True, help='Only this dataset, eg talks, "." for the top; may repeat.')
+@click.option("--dataset", "datasets", multiple=True, help='Only this dataset, eg talks, "." for the top; may repeat.')
 @click.option("--pull", "pull_only", is_flag=True, help="Only take in what the peers have.")
 @click.option("--push", "push_only", is_flag=True, help="Only send what we have.")
-@click.option("--save/--no-save", default=None, help="First save local changes.  Default yes.")
+@click.option("--commit/--no-commit", default=None, help="First commit local changes.  Default yes.")
 @click.option("--on-conflict", type=click.Choice(syncing.CONFLICT_POLICIES),
               help="For a merge that conflicts: abort it (default), or take our side or theirs.")
 @click.option("--clone", is_flag=True, help="First make the datasets we lack from the peer's.")
 @click.option("-n", "--dry-run", is_flag=True, help="Only say what would be done.")
 @click.option("-q", "--quiet", is_flag=True, help="Say only what changed or failed.")
 @pass_config
-def sync_(cfg: Config, peers, content, datasets, pull_only, push_only, save, on_conflict, clone, dry_run, quiet):
+def sync_(cfg: Config, peers, content, datasets, pull_only, push_only, commit, on_conflict, clone, dry_run, quiet):
     """Sync the ~/keep datasets with PEERS, in both directions.
 
     A PEER is the name of a [sync.peer.<name>] of the configuration, or a
     git URL of its copy of ~/keep, eg haiku:keep, as a one-off.  With none,
     sync with every configured peer.  Each dataset, subdatasets first, has
-    its changes saved, then git-annex merges the peer's history into ours,
+    its changes committed, then git-annex merges the peer's history into ours,
     sends ours to its synced/<branch> branch, which it merges when it syncs
     in turn, and copies annexed content missing at either end.  A merge
     that conflicts is undone and reported unless --on-conflict says
@@ -771,7 +782,7 @@ def sync_(cfg: Config, peers, content, datasets, pull_only, push_only, save, on_
         st = syncing.settings(cfg)
         chosen = syncing.choose_peers(st, list(peers))
         opts = syncing.Options(
-            content=content, save=save, on_conflict=on_conflict, datasets=list(datasets), clone=clone,
+            content=content, save=commit, on_conflict=on_conflict, datasets=list(datasets), clone=clone,
             direction="pull" if pull_only and not push_only else "push" if push_only and not pull_only else "both",
             dry_run=dry_run,
         )
@@ -793,20 +804,20 @@ def sync_(cfg: Config, peers, content, datasets, pull_only, push_only, save, on_
                    + "".join(f'  [sync.peer.{p.name}]\n  url = "{p.url}"\n' for p in chosen))
 
 
-def _install_sync(method, when, just_print, force, unitdir, cfg: Config) -> None:
+def _install_sync(method, when, dry_run, force, unitdir, cfg: Config) -> None:
     try:
         if method == "git":
             raise ConfigError("sync runs by systemd or cron, not git hooks")
         if method == "cron":
             line = installing.sync_cron_line(when or "17 3 * * *")
-            if just_print:
+            if dry_run:
                 click.echo(line)
             else:
                 installing.install_cron(line, installing.SYNC)
                 click.echo(f"installed in crontab: {line}")
             return
         units = installing.sync_systemd(cfg, when or "*-*-* 03:00", unitdir)
-        if just_print:
+        if dry_run:
             for unit in units:
                 click.echo(f"### {unit.path}\n{unit.text}")
             return
@@ -816,19 +827,19 @@ def _install_sync(method, when, just_print, force, unitdir, cfg: Config) -> None
     except ERRORS as err:
         fail(err)
     except OSError as err:
-        fail(f"{err} (use --print to see what to install)")
+        fail(f"{err} (use --dry-run to see what to install)")
 
 
 @cli.command(no_args_is_help=True)
 @click.argument("method", type=click.Choice(["systemd", "cron", "git"]))
 @click.option("--target", "target_name", default="local", show_default=True)
 @click.option("--sync", "for_sync", is_flag=True, help="Install the sync with peers, instead of a deploy, by systemd or cron.")
-@click.option("-w", "--when", help="systemd OnCalendar or cron schedule.  Default hourly, nightly for --sync.")
-@click.option("-p", "--print", "just_print", is_flag=True, help="Print what would be installed.")
-@click.option("-f", "--force", is_flag=True, help="Overwrite files not made by myweb.")
+@click.option("--when", help="systemd OnCalendar or cron schedule.  Default hourly, nightly for --sync.")
+@click.option("-n", "--dry-run", is_flag=True, help="Only print what would be installed.")
+@click.option("--force", is_flag=True, help="Overwrite files not made by myweb.")
 @click.option("--unitdir", type=click.Path(file_okay=False, path_type=Path), default=Path("~/.config/systemd/user").expanduser(), show_default=True)
 @pass_config
-def install(cfg: Config, method, target_name, for_sync, when, just_print, force, unitdir):
+def install(cfg: Config, method, target_name, for_sync, when, dry_run, force, unitdir):
     """Arrange for "myweb deploy TARGET" to run by systemd, cron or git hook.
 
     systemd: a user service, a timer and a path unit that fires when the
@@ -839,13 +850,13 @@ def install(cfg: Config, method, target_name, for_sync, when, just_print, force,
     systemd timer or in the crontab.
     """
     if for_sync:
-        _install_sync(method, when, just_print, force, unitdir, cfg)
+        _install_sync(method, when, dry_run, force, unitdir, cfg)
         return
     try:
         cfg.target(target_name)
         if method == "cron":
             line = installing.cron_line(target_name, when or "@hourly")
-            if just_print:
+            if dry_run:
                 click.echo(line)
             else:
                 installing.install_cron(line, target_name)
@@ -855,7 +866,7 @@ def install(cfg: Config, method, target_name, for_sync, when, just_print, force,
             units = installing.systemd(cfg, target_name, when or "hourly", unitdir)
         else:
             units = installing.git_hooks(cfg, target_name)
-        if just_print:
+        if dry_run:
             for unit in units:
                 click.echo(f"### {unit.path}\n{unit.text}")
             return
@@ -868,7 +879,7 @@ def install(cfg: Config, method, target_name, for_sync, when, just_print, force,
     except ERRORS as err:
         fail(err)
     except OSError as err:
-        fail(f"{err} (use --print to see what to install)")
+        fail(f"{err} (use --dry-run to see what to install)")
 
 
 @cli.group(no_args_is_help=True)
@@ -905,7 +916,7 @@ def _states(cfg: Config, taxa) -> list[migration.State]:
 
 @migrate.command("scan")
 @taxa_option
-@click.option("-f", "--from", "src", type=click.Path(exists=True, file_okay=False, path_type=Path),
+@click.option("--from", "src", type=click.Path(exists=True, file_okay=False, path_type=Path),
               help="The old tree, remembered for the other commands.  Default the taxon's migrate_from.")
 @pass_config
 def migrate_scan(cfg: Config, taxa, src):
@@ -928,7 +939,7 @@ def migrate_scan(cfg: Config, taxa, src):
 
 @migrate.command("todo")
 @taxa_option
-@click.option("-p", "--paths", is_flag=True, help="Print digest paths instead of ids.")
+@click.option("--paths", is_flag=True, help="Print digest paths instead of ids.")
 @pass_config
 def migrate_todo(cfg: Config, taxa, paths):
     """List candidates needing a review."""
@@ -983,18 +994,18 @@ def migrate_run(cfg: Config, ids, taxa, redo, dry_run, commit):
 @migrate.command("resolve", no_args_is_help=True)
 @click.argument("ids", nargs=-1, required=True)
 @taxa_option
-@click.option("-a", "--accept", "action", flag_value="accept", help="Migrate despite the problems.")
-@click.option("-r", "--reject", "action", flag_value="reject", help="Never migrate.")
+@click.option("--accept", "action", flag_value="accept", help="Migrate despite the problems.")
+@click.option("--reject", "action", flag_value="reject", help="Never migrate.")
 @click.option("--material", "action", flag_value="material", help="Not an item, but copy it with those beside it.")
 @click.option("--clear", "action", flag_value="clear", help="Forget an earlier decision.")
-@click.option("-m", "--note", default="", help="Why, kept in the review.")
-@click.option("--date", "date_", default="", help="Date to use, YYYY-MM-DD.")
+@click.option("-m", "--message", default="", help="Why, kept in the review.")
+@click.option("-d", "--date", "date_", default="", metavar="YYYY-MM-DD", help="Date to use.")
 @click.option("--slug", default="", help="The item's directory name to use.")
 @click.option("--remove", is_flag=True, help="With --reject or --material, remove an item already migrated.")
 @click.option("--access", "realm", default="", help="Protect it in this access realm.")
 @click.option("--run/--no-run", default=True, show_default=True, help="Migrate what this makes ready.")
 @pass_config
-def migrate_resolve(cfg: Config, ids, taxa, action, note, date_, slug, remove, realm, run):
+def migrate_resolve(cfg: Config, ids, taxa, action, message, date_, slug, remove, realm, run):
     """Decide on candidates listed in MIGRATION.org: IDS are their ~id~s."""
     if not action and not (date_ or slug or realm):
         fail(ConfigError("give --accept, --reject, --material, --clear, --date, --slug or --access"))
@@ -1002,7 +1013,7 @@ def migrate_resolve(cfg: Config, ids, taxa, action, note, date_, slug, remove, r
         for st, mine in importers.split_ids(_states(cfg, taxa), list(ids)):
             inv = migration.open_inventory(st)
             for cid in mine:
-                migration.resolve(st, inv, cid, action, note=note, date_=date_, topic=slug, remove=remove, realm=realm)
+                migration.resolve(st, inv, cid, action, note=message, date_=date_, topic=slug, remove=remove, realm=realm)
             st.save(inv)
             if run:
                 for cid, status, dest in migration.migrate(st, importers.old_tree(cfg, st), inv, mine):

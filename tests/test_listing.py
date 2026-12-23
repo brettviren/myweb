@@ -49,7 +49,7 @@ def test_selecting(run):
     assert names(run("--visibility", "unlisted", *f)) == ["posts/hidden"]
     assert names(run("--audience", "work", "--until", "2025-12-31", *f)) == [given]
     assert names(run("--since", "2026-01-01", "-x", "talk", *f)) == [draft]
-    assert names(run("-x", "talk", "-s", "date", "-r", "-n", "1", *f)) == [draft]
+    assert names(run("-x", "talk", "-s", "date", "-r", "-l", "1", *f)) == [draft]
     assert "no items" in run("nonesuch").output
     assert run("-x", "nonesuch").exit_code == 1
 
@@ -73,7 +73,7 @@ def test_grouping(run):
     out = run("-g", "tag", "-f", "names").output
     assert out.startswith("geo (2)\nartifacts/field\ntalks/") and "\n(no tag) (3)\n" in out
     assert run("-x", "talk", "-g", "year", "-f", "org").output.startswith("* 2025 (1)\n- [[file:")
-    assert "2 " not in run("-x", "talk", "-g", "domain", "-n", "1", "-f", "names").output.splitlines()[1]
+    assert "2 " not in run("-x", "talk", "-g", "domain", "-l", "1", "-f", "names").output.splitlines()[1]
     with pytest.raises(ConfigError):
         listing.columns("nope")
 

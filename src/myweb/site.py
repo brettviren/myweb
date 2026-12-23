@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import orgmeta
 from .orgsource import slugify  # noqa: F401  (re-exported)
-from .config import Config, ConfigError, Taxon, match_name
+from .config import Config, Taxon
 
 
 @dataclass
@@ -84,32 +84,3 @@ def bundles(cfg: Config, taxa: list[str] | None = None) -> list[Bundle]:
             if bundle.source.exists():
                 out.append(bundle)
     return out
-
-
-def find(cfg: Config, spec: str) -> Bundle:
-    """Find one bundle by "slug", "taxon/slug" or a path in or of the bundle."""
-    path = Path(spec).expanduser()
-    if path.exists():
-        path = path.resolve()
-        if path.is_file():
-            path = path.parent
-        for taxon in cfg.taxa.values():
-            if path.parent == taxon.source.resolve():
-                bundle = Bundle(taxon, path)
-                if bundle.source.exists():
-                    return bundle
-        raise ConfigError(f"{spec} is not a bundle of any taxon")
-    taxon_name, _, slug = spec.rpartition("/")
-    taxon_name = match_name(taxon_name, cfg.taxa) or taxon_name
-    hits = [
-        b
-        for b in bundles(cfg, [taxon_name] if taxon_name else None)
-        if b.slug == slug
-    ]
-    if not hits:
-        raise ConfigError(f"no item {spec!r}")
-    if len(hits) > 1:
-        raise ConfigError(
-            f"{spec!r} is ambiguous: {', '.join(b.name for b in hits)}"
-        )
-    return hits[0]

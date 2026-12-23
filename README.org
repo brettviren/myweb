@@ -106,10 +106,10 @@ migrate_from = "~/old/papers"    # likewise [artifacts], [taxon.posts], ...
 
 #+begin_example
 myweb migrate scan [-x TAXON [--from DIR]]  # find new/changed candidates, write digests of those needing review
-myweb migrate todo -p              # digests still needing a review
+myweb migrate todo --paths         # digests still needing a review
 myweb migrate fields -x TAXON      # what a review holds
 myweb migrate run [ID]... [--redo] [-n] [--commit]   # copy the reviewed ones
-myweb migrate resolve ID... --accept [-m why] [--date YYYY-MM-DD] [--slug S] [--access REALM]
+myweb migrate resolve ID... --accept [-m why] [-d YYYY-MM-DD] [--slug S] [--access REALM]
 myweb migrate resolve ID... --reject [-m why]
 myweb migrate report               # rewrite MIGRATION.org
 myweb pull ITEM [--from PATH] [--commit]   # later changes to one, see "Pulling"
@@ -167,7 +167,7 @@ taxonomy and ~[talks.group.<name>]~ call the talk's group, and the /slug/ its
 topic:
 
 #+begin_example
-myweb create talk "Title" -D <domain> [--slug S] [--date YYYY-MM-DD] [-t KW]...  # org-beamer + draft talk.json
+myweb create talk "Title" -D <domain> [--slug S] [-d YYYY-MM-DD] [-t KW]...  # org-beamer + draft talk.json
 myweb edit TALK -w source              # its org source; default its metadata, talk.json
 myweb refresh TALK [--commit]          # talk.json from org title and PDF
 myweb edit TALK --summary S --venue V  # set attributes, see "Editing"
@@ -264,7 +264,7 @@ artifact's entry or a doc's file.  Any other WHAT is a path or glob relative to 
 bundle, talk, artifact or doc directory) and every file it matches is opened.
 
 Options for attributes set them without an editor, whatever the kind of item:
-~-T/--title~, ~--date~, ~--author~, ~-t/--tag~, ~--summary~ (~-~ reads stdin),
+~-T/--title~, ~-d/--date~, ~--author~, ~-t/--tag~, ~--summary~ (~-~ reads stdin),
 ~--audience~, ~--visibility~, ~--access~, ~--draft/--no-draft~ and of a talk
 ~--subtitle~, ~--venue~ and ~--url~.  One an item can not have is refused.  A
 blank value clears one, and tags or authors given replace them all.  The
@@ -309,7 +309,7 @@ TOML or ~--from~, which is then remembered.
 
 #+begin_example
 myweb create artifact some-new-artifact.html [-T TITLE] [--summary S] [-t TAG]... [-D DOMAIN]
-myweb create doc paper.pdf [-T TITLE] [--author A]... [--date YYYY-MM-DD] [--summary S] [-t TAG]...
+myweb create doc paper.pdf [-T TITLE] [--author A]... [-d YYYY-MM-DD] [--summary S] [-t TAG]...
 #+end_example
 
 copies the file into ~artifacts/<slug>/~ or ~docs/<slug>/~ (the slug is
@@ -329,7 +329,8 @@ to the dataset.
 docs included, under column titles.  Its FLAGS are ~D~ for a draft, ~S~
 for an org item whose ox-hugo export is stale and ~U~ for an item with
 files not committed (changed, new or deleted, less those git ignores).
-~-a~ lists every item, ~-u~ only those with uncommitted files.
+~-a~ lists every item, ~-u~ only those with uncommitted files.  ~-x TAXON~,
+~-D DOMAIN~ and ~-t TAG~ narrow it.
 
 ~myweb commit ITEM...~ commits only the uncommitted files in the
 directories of the ITEMs (named as for ~myweb edit~, with ~-x~ and ~-D~, but
@@ -365,7 +366,7 @@ url = "hokum:keep"         # any git URL of its ~/keep
 myweb sync                 # with every configured peer
 myweb sync hokum           # with one, by name
 myweb sync haiku:keep      # one-off, by URL
-myweb sync -d talks --pull # only take in talks
+myweb sync --dataset talks --pull  # only take in talks
 myweb sync -n              # only say what would happen
 myweb sync --clone hokum:keep     # on a host without ~/keep
 myweb install systemd --sync      # nightly, then: systemctl --user enable --now myweb-sync.timer
@@ -374,7 +375,7 @@ myweb install systemd --sync      # nightly, then: systemctl --user enable --now
 For each peer and dataset, the subdatasets first and the top last, it:
 
 1. saves local changes (~datalad save~, else git), so new talks and their
-   PDFs go along; ~--no-save~ leaves them;
+   PDFs go along; ~--no-commit~ (or ~save = false~ in ~[sync]~) leaves them;
 2. has ~git annex sync --content~ merge the peer's branch and git-annex
    branch into ours, and push ours to the peer's ~synced/<branch>~,
    which the peer merges when it syncs in turn, so it never has files
@@ -473,7 +474,7 @@ rsync = "hierocles:public_html/"
 * Commands
 
 #+begin_example
-myweb create post "A Title" -t tag -d 2026-12-31    # draft, TODO in org-agenda, opened in the editor
+myweb create post "A Title" -t tag --deadline 2026-12-31    # draft, TODO in org-agenda, opened in the editor
 myweb create post "A Title" --summary "What it is about."
 myweb create note "TIL" -m "One-liner note." --no-edit
 myweb create talk "Title" -D <domain>               # org-beamer source and draft talk.json
@@ -481,7 +482,7 @@ myweb create artifact|doc <file>  # add a file, see "Adding an artifact or a doc
 myweb edit <item> [-x taxon] [-D domain] [-w metadata|source|path|glob]  # see "Editing"
 myweb edit <item> --summary S ...  # set attributes
 myweb list [<pattern>]... [-x taxon] ...  # see "Listing"
-myweb status [-a|-u] [-x TAXON]  # drafts of every taxon, talks too: flags, deadline, TODO, words, ...
+myweb status [-a|-u] [-x TAXON] [-D domain]  # drafts of every taxon, talks too: flags, deadline, TODO, words, ...
 myweb commit <item>... | -a [-m MSG] [-n]  # commit the items' uncommitted files, or everything
 myweb refresh <item>...|-a [-n]  # ox-hugo export, talk.json from the PDF, ...
 myweb pull <item> [--from path]  # changes made where it came from
@@ -492,8 +493,8 @@ myweb build [target]    # build to stage, .htaccess, search, verify
 myweb deploy <target>...|-a  # build, then to dest, rsync and/or git push
 myweb migrate scan|todo|fields|run|resolve|report  # see "Migrating from old trees"
 myweb search ...        # passes to the configured search (orgface search)
-myweb install systemd|cron|git [--target target] [--print]
-myweb sync [peer|url]... [-d dataset] [--pull|--push] [-n]  # see "Syncing"
+myweb install systemd|cron|git [--target target] [-n]
+myweb sync [peer|url]... [--dataset dataset] [--pull|--push] [-n]  # see "Syncing"
 #+end_example
 
 * Version stamps

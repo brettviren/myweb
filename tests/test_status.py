@@ -44,3 +44,6 @@ def test_talks_and_artifacts_are_listed(site, tmp_path):
     assert out.exit_code == 0 and "talks/dune/2026/01/02/draft-talk  Draft Talk" in out.output
     out = CliRunner().invoke(cli, ["-c", str(conf), "status", "-x", "nonesuch"])
     assert out.exit_code == 1 and "unknown taxon" in out.output
+    out = CliRunner().invoke(cli, ["-c", str(conf), "status", "-D", "dune"])
+    assert "draft-talk" in out.output and "artifacts/field" not in out.output
+    assert "no drafts" in CliRunner().invoke(cli, ["-c", str(conf), "status", "-D", "other"]).output

@@ -25,4 +25,5 @@ def test_letters():
                 for letter in short:
                     meanings[letter].add(name)
     assert {name: found for name, found in letters.items() if len(found) > 1} == {}
+    assert {letter: names for letter, names in meanings.items() if len(names) > 1} == {}
     assert [meanings[c] for c in ("-t", "-T", "-x", "-D")] == [{"--tag"}, {"--title"}, {"--taxon"}, {"--domain"}]

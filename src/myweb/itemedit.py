@@ -147,11 +147,18 @@ def search(cfg: Config, pattern: str, taxon: str | None = None, domain: str | No
     return hits
 
 
-def find(cfg: Config, name: str, taxon: str | None = None, domain: str | None = None) -> Item:
-    """The one item NAME names, among those of TAXON and DOMAIN if given."""
+def find(cfg: Config, name: str, taxon: str | None = None, domain: str | None = None,
+         org: bool = False) -> Item:
+    """The one item NAME names, among those of TAXON and DOMAIN if given and,
+    with ORG, only the org items."""
     hits = _lookup(cfg, name, taxon, domain, _named)
     if not hits:
         raise _none(cfg, name, taxon, domain)
+    if org:
+        other = hits[0].name
+        hits = [h for h in hits if h.bundle]
+        if not hits:
+            raise ConfigError(f"{other} is not an org item")
     if len(hits) > 1:
         found = ", ".join(h.name for h in hits)
         if len({h.taxon for h in hits}) > 1:

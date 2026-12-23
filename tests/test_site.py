@@ -5,7 +5,8 @@ import pytest
 from conftest import add_post, git
 from myweb import authoring, hugo, install, version
 from myweb.config import ConfigError, load
-from myweb.site import bundles, find, slugify
+from myweb.itemedit import find
+from myweb.site import bundles, slugify
 
 
 def test_slugify():
@@ -22,10 +23,10 @@ def test_config(cfg):
 
 def test_find(cfg):
     path = add_post(cfg, "alpha")
-    assert find(cfg, "alpha").path == path
-    assert find(cfg, "posts/alpha").path == path
-    assert find(cfg, "post/alpha").path == path
-    assert find(cfg, str(path / "alpha.org")).path == path
+    assert find(cfg, "alpha").dir == path
+    assert find(cfg, "posts/alpha").dir == path
+    assert find(cfg, "post/alpha").dir == path
+    assert find(cfg, str(path / "alpha.org")).dir == path
     with pytest.raises(ConfigError):
         find(cfg, "beta")
 

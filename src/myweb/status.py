@@ -111,12 +111,14 @@ def rows(
     taxa: list[str] | None = None,
     tag: str | None = None,
     drafts_only: bool = True,
+    domain: str | None = None,
 ) -> list[Row]:
-    """The rows of the items of TAXA (default all) with TAG, only drafts if
+    """The rows of the items of TAXA (default all) and DOMAIN with TAG, only drafts if
     DRAFTS_ONLY, by deadline then age."""
     chosen = {itemedit.canonical(cfg, t) for t in taxa or []}
     out = [row for row in every(cfg, chosen)
-           if (row.draft or not drafts_only) and (not tag or tag in row.tags)]
+           if (row.draft or not drafts_only) and (not tag or tag in row.tags)
+           and domain in (None, row.domain)]
     add_uncommitted(out)
     out.sort(key=lambda r: (r.deadline or date.max, r.modified))
     return out

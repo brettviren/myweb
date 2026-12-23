@@ -3,8 +3,8 @@
 import pytest
 
 from conftest import add_post, have_hugo, have_ox_hugo
-from myweb import authoring, check, deploy, export, hugo
-from myweb.site import bundles, find
+from myweb import authoring, check, deploy, export, hugo, itemedit
+from myweb.site import bundles
 
 @pytest.mark.emacs
 @pytest.mark.skipif(not have_ox_hugo(), reason="needs emacs with ox-hugo")
@@ -45,7 +45,7 @@ def test_build_deploy_and_check(hugo_site, tmp_path):
     assert "AuthUserFile /srv/htpasswd" in htaccess.read_text()
     assert "secret" not in (dest / "posts" / "index.html").read_text()
 
-    report = check.check(cfg, find(cfg, "pub"), cfg.target("all"))
+    report = check.check(cfg, itemedit.find(cfg, "pub").bundle, cfg.target("all"))
     assert report.ok, report.text()
 
 
@@ -85,7 +85,7 @@ def test_publish(hugo_site, site):
     cfg.agenda = "none"
     add_post(cfg, "wip", draft="true")
     done = authoring.publish(cfg, itemedit.find(cfg, "wip"), deploy_it=False)
-    bundle = find(cfg, "wip")
+    bundle = itemedit.find(cfg, "wip").bundle
     assert not bundle.meta().draft
     assert (bundle.path / "index.md").exists()
     assert done.tag == "posts/wip/v1"
