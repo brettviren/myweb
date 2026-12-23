@@ -20,6 +20,8 @@ myweb [general-options] <command> [command-options-and-arguments]
 
 CLI commands do something and then exit. With some exceptions, every command emits a help message if given neither options nor arguments. An explicit `-h/--help` is accepted by every command and exits ignoring other arguments.
 
+Before adding or changing a command line option, read `docs/commandline.md` for the conventions on option names and letters, and keep it up to date.
+
 
 The implementation is well factored and layered. CLI and UI modules contain no data processing logic; that logic lives in separate Python modules. As new functionality is added or reused across commands, it is factored out — follow DRY, not copy-paste.
 
