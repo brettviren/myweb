@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 
 from conftest import add_post, git
-from myweb import authoring, hugo, setup, version
+from myweb import authoring, hugo, install, version
 from myweb.config import ConfigError, load
 from myweb.site import bundles, find, slugify
 
@@ -85,15 +85,15 @@ def test_version_stamp(cfg, site):
     assert version.stamp(site, two, write=False).changed
 
 
-def test_setup_text(cfg):
-    units = setup.systemd(cfg, "all", "hourly", cfg.site / "units")
+def test_install_text(cfg):
+    units = install.systemd(cfg, "all", "hourly", cfg.site / "units")
     assert [u.path.suffix for u in units] == [".service", ".timer", ".path"]
     assert "deploy all" in units[0].text
     assert "PathChanged=" in units[2].text
-    hooks = setup.git_hooks(cfg, "all")
-    paths = setup.write(hooks)
+    hooks = install.git_hooks(cfg, "all")
+    paths = install.write(hooks)
     assert all(p.stat().st_mode & 0o100 for p in paths)
-    assert setup.cron_line("all", "@hourly").startswith("@hourly ")
+    assert install.cron_line("all", "@hourly").startswith("@hourly ")
 
 
 def test_bundles_skips_dirs_without_source(cfg):

@@ -5,8 +5,8 @@ from datetime import date
 import pytest
 from click.testing import CliRunner
 
-from conftest import add_post, fake_editor
-from myweb import artifacts, docs, itemedit, talkwork, tomlwrite
+from conftest import add_post, fake_editor, git
+from myweb import artifacts, docs, itemedit, orgmeta, talkwork, tomlwrite
 from myweb.cli import cli
 from myweb.config import ConfigError, load, match_name
 
@@ -158,9 +158,9 @@ def test_talk_metadata_reaches_the_review(world, tmp_path):
     data = talkwork.read(world.talk)
     data["origin"] = "dune/geometry"
     talkwork.write(world.talk, data)
-    state = talks.State(tmp_path / "keep")
+    state = talks.state(tmp_path / "keep")
     inv = state.load()
-    inv["talks"]["dune/geometry"] = {"dest": "dune/2026/01/02/geometry"}
+    inv["items"]["dune/geometry"] = {"dest": "dune/2026/01/02/geometry"}
     state.save(inv)
     out = world("geometry", "-t", "talks", script="sed -i 's/^venue = .*/venue = \"CM\"/; s/^pages = .*/pages = 9/' \"$1\"")
     assert out.exit_code == 0, out.output
@@ -229,3 +229,45 @@ def test_what_source(world):
     cfg = load(world.site.parent / "config.toml", world.site)
     post = itemedit.find(cfg, "geometry", "posts")
     assert itemedit.paths(post, "source") == [post.bundle.source]
+
+
+def test_edit_sets_attributes_of_any_kind(world):
+    """No editor runs: it would leave its mark in world.seen."""
+    both = ["--summary", "New words.", "-k", "a", "-k", "b", "--visibility", "protected", "--access", "edg"]
+    for name in ("talks/geometry", "field", "paper", "posts/geometry"):
+        out = world(name, "--title", "New", *both)
+        assert out.exit_code == 0 and out.output.startswith("wrote"), out.output
+        assert world(name, "--title", "New", *both).output.strip() == "unchanged"
+    talk = talkwork.read(world.talk)
+    assert (talk["title"], talk["summary"], talk["keywords"], talk["access"]) == ("New", "New words.", ["a", "b"], "edg")
+    for path in (world.art / artifacts.META, world.doc / docs.META):
+        data = tomllib.loads(path.read_text())
+        assert (data["title"], data["summary"], data["tags"], data["access"]) == ("New", "New words.", ["a", "b"], "edg")
+    assert tomllib.loads((world.art / artifacts.META).read_text())["custom"] == "kept"
+    text = (world.site / "content/posts/geometry/geometry.org").read_text()
+    meta = orgmeta.parse(text)
+    assert (meta.title, meta.tags, meta.access) == ("New", ["a", "b"], "edg")
+    assert orgmeta.summary(text) == "New words." and text.endswith("\n\nBody of Geometry.\n")
+
+    assert world("paper", "--tag", "", "--summary", "-", input="From\nstdin.\n").exit_code == 0
+    data = tomllib.loads((world.doc / docs.META).read_text())
+    assert "tags" not in data and data["summary"] == "From stdin."
+    assert world("talks/geometry", "--venue", "CM", "--no-draft").exit_code == 0
+    assert talkwork.read(world.talk)["venue"] == "CM" and "draft" not in talkwork.read(world.talk)
+    assert not world.seen.exists()
+
+
+def test_edit_attributes_refused(world):
+    assert "venue can not be set of posts/geometry" in world("posts/geometry", "--venue", "CM").output
+    assert "date can not be set of talks/" in world("talks/geometry", "--date", "2026-01-01").output
+    assert "title can not be blank" in world("field", "--title", " ").output
+    assert "not both" in world("field", "--title", "X", "-w", "source").output
+
+
+def test_edit_commits_only_the_item(world):
+    git(world.site, "add", "myweb.toml")
+    git(world.site, "commit", "-q", "-m", "first")
+    out = world("field", "--title", "X", "--commit")
+    assert out.exit_code == 0 and "committed: myweb edit: artifacts/field" in out.output
+    names = git(world.site, "show", "--name-only", "--format=").split()
+    assert names and all(n.startswith("artifacts/field/") for n in names)

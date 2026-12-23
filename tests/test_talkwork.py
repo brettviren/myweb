@@ -4,12 +4,12 @@ from datetime import date
 
 import pytest
 
-from myweb import talks, talkwork
+from myweb import migration, talks, talkwork
 
 ORG = "#+title: {title}\n#+setupfile: ~/sync/talks/setup.org\n#+date: 2026-11-20\n* Slide\n{text}\n"
 
 
-def test_new_refresh_publish(tmp_path):
+def test_new_and_refreshed(tmp_path):
     setup = tmp_path / "setup.org"
     setup.write_text("#+author: Ann Author\n")
     talk = talkwork.new(tmp_path / "keep", "DUNE", "Geometry Plans", when=date(2026, 12, 1), setupfile=str(setup))
@@ -17,21 +17,24 @@ def test_new_refresh_publish(tmp_path):
     data = talkwork.read(talk)
     assert data["draft"] is True and data["authors"] == ["Ann Author"] and data["pdf"] == "geometry-plans.pdf"
     assert f"#+setupfile: {setup}" in (talk / "geometry-plans.org").read_text()
-    assert talkwork.find(tmp_path / "keep", "geometry-plans") == talk
+    assert talkwork.talk_dirs(tmp_path / "keep") == [talk]
     with pytest.raises(talkwork.TalkWorkError):
         talkwork.new(tmp_path / "keep", "dune", "Geometry Plans", when=date(2026, 12, 1))
 
     org = talk / "geometry-plans.org"
     org.write_text(org.read_text().replace("#+title: Geometry Plans", "#+title: Geometry, Planned"))
-    data, warnings = talkwork.refresh(talk)
+    data, warnings = talkwork.refreshed(talk)
     assert data["title"] == "Geometry, Planned" and warnings and data["draft"]
-    with pytest.raises(talkwork.TalkWorkError):
-        talkwork.refresh(talk, publish=True)  # no PDF yet
+    assert talkwork.read(talk)["title"] == "Geometry Plans"  # not written
     (talk / "geometry-plans.pdf").write_bytes(b"%PDF-1.4\n")
     (talk / "geometry-plans.aux").write_text("junk")
-    data, _ = talkwork.refresh(talk, publish=True)
-    assert "draft" not in data
-    assert data["files"] == ["geometry-plans.org", "geometry-plans.pdf"]
+    data, warnings = talkwork.refreshed(talk)
+    assert not warnings and data["files"] == ["geometry-plans.org", "geometry-plans.pdf"]
+    del data["draft"]
+    talkwork.write(talk, data)
+    assert not talkwork.stale(talk)
+    (talk / "geometry-plans.pdf").write_bytes(b"%PDF-1.5\n")
+    assert talkwork.stale(talk)
 
 
 def _migrated(tmp_path):
@@ -41,15 +44,15 @@ def _migrated(tmp_path):
     (src / "geom.org").write_text(ORG.format(title="Geometry", text="First."))
     (src / "fig.png").write_text("png")
     keep.mkdir()
-    state = talks.State(keep)
-    inv, _, _ = talks.update(state, old)
+    state = talks.state(keep)
+    inv, _, _ = migration.update(state, old)
     cid = "wire-cell/topics/phlex/geom/geom"
     state.review_path(cid).parent.mkdir(parents=True)
     state.review_path(cid).write_text(json.dumps(
         {"id": cid, "is_talk": True, "owner_is_author": True, "title": "Geometry", "summary": "S.",
          "keywords": [], "problems": [], "topic_slug": "phlex-geometry"}))
-    talks.stamp_reviews(state, inv)
-    done = talks.migrate(state, old, inv, [cid])
+    migration.stamp_reviews(state, inv)
+    done = migration.migrate(state, old, inv, [cid])
     place = done[0][2]
     assert place == "wire-cell/2026/11/20/phlex-geometry"
     tj = keep / place / "talk.json"
@@ -60,14 +63,14 @@ def _migrated(tmp_path):
 def test_pull_in_place(tmp_path):
     old, keep, state, src, place = _migrated(tmp_path)
     (src / "geom.org").write_text(ORG.format(title="Geometry", text="Second."))
-    cid, where = talkwork.pull(state, old, keep / place)
+    cid, where = migration.pull(state, old, keep / place)
     assert (cid, where) == ("wire-cell/topics/phlex/geom/geom", place)
     assert "Second." in (keep / place / "geom.org").read_text()
     assert talkwork.read(keep / place)["audience"] == "both"
     # Nothing is left to review or to migrate a second time.
     inv = state.load()
-    assert cid not in talks.needs_review(state, inv)
-    assert [d for _, s, d in talks.migrate(state, old, inv) if s == "migrated"] == [place]
+    assert cid not in migration.needs_review(state, inv)
+    assert [d for _, s, d in migration.migrate(state, old, inv) if s == "migrated"] == [place]
 
 
 def test_pull_moved(tmp_path):
@@ -78,7 +81,7 @@ def test_pull_moved(tmp_path):
     (moved / "geom.org").write_text(ORG.format(title="Geometry", text="Moved and changed."))
     (moved / "fig.png").unlink()
     (moved / "new.png").write_text("new")
-    cid, where = talkwork.pull(state, old, keep / place, moved)
+    cid, where = migration.pull(state, old, keep / place, moved)
     assert cid == "dune/topics/phlex/geom/geom"
     assert where == "dune/2026/11/20/phlex-geometry"
     assert not (keep / "wire-cell").exists()
@@ -88,9 +91,9 @@ def test_pull_moved(tmp_path):
     data = talkwork.read(talk)
     assert data["group"] == "dune" and data["audience"] == "both" and data["summary"] == "S."
     inv = state.load()
-    assert inv["talks"]["wire-cell/topics/phlex/geom/geom"]["moved_to"] == cid
-    assert cid not in talks.needs_review(state, inv)
-    assert [d for _, s, d in talks.migrate(state, old, inv) if s == "migrated"] == [where]
+    assert inv["items"]["wire-cell/topics/phlex/geom/geom"]["moved_to"] == cid
+    assert cid not in migration.needs_review(state, inv)
+    assert [d for _, s, d in migration.migrate(state, old, inv) if s == "migrated"] == [where]
 
 
 def test_describe_survives_pull(tmp_path):
@@ -98,7 +101,7 @@ def test_describe_survives_pull(tmp_path):
     written = talkwork.describe(keep, keep / place, summary="Mine.", keywords=["a", "b"])
     assert len(written) == 2
     (src / "geom.org").write_text(ORG.format(title="Geometry", text="Again."))
-    talkwork.pull(state, old, keep / place)
+    migration.pull(state, old, keep / place)
     data = talkwork.read(keep / place)
     assert data["summary"] == "Mine." and data["keywords"] == ["a", "b"]
     # A talk that was never migrated has only its talk.json.
@@ -120,7 +123,7 @@ def test_new_talk_command(site, tmp_path, monkeypatch):
     monkeypatch.setenv("EDITOR", fake_editor(tmp_path, f'echo "$1" > {seen}'))
 
     def run(*args):
-        return CliRunner().invoke(cli, ["-c", str(conf), "new", *args])
+        return CliRunner().invoke(cli, ["-c", str(conf), "create", *args])
 
     out = run("talk", "Geometry Plans", "-D", "DUNE", "--slug", "geom", "--date", "2026-12-01",
               "-t", "wire-cell", "--summary", "Plans.", "--author", "A. Person", "--visibility", "protected",

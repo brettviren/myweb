@@ -184,6 +184,60 @@ def set_keyword(text: str, key: str, value: str) -> str:
     return "".join(lines)
 
 
+#: The line ending an item's summary, by how its taxon is rendered.
+MORE = {"ox-hugo": "#+hugo: more", "hugo": "# more"}
+MORE_LINE = re.compile(r"^(#\+hugo:\s*more|#\s*more)\s*$", re.I)
+#: Keywords that belong to the element after them, not to the file.
+AFFILIATED = re.compile(r"^#\+(caption|name|header|results|plot|attr_\w+|include|begin_\w+)\b", re.I)
+
+
+def header_end(text: str) -> int:
+    """The number of lines at the start of TEXT that are file keywords,
+    comments or the file's property drawer, less any blank ones after."""
+    end, drawer = 0, False
+    for i, line in enumerate(text.splitlines()):
+        if drawer:
+            drawer = line.strip().upper() != ":END:"
+        elif line.strip().upper() == ":PROPERTIES:":
+            drawer = True
+        elif not line.strip():
+            continue
+        elif MORE_LINE.match(line) or AFFILIATED.match(line) or not (KEYWORD.match(line) or re.match(r"#(\s|$)", line)):
+            break
+        end = i + 1
+    return end
+
+
+def _more(lines: list[str], start: int) -> int | None:
+    """The index of the line ending the summary, None if there is none."""
+    for i, line in enumerate(lines[start:], start):
+        if HEADING.match(line):
+            return None
+        if MORE_LINE.match(line):
+            return i
+    return None
+
+
+def summary(text: str) -> str:
+    """The summary of an org item: its text up to the "more" line, "" if it has none."""
+    lines = text.splitlines()
+    start = header_end(text)
+    more = _more(lines, start)
+    return "" if more is None else "\n".join(lines[start:more]).strip()
+
+
+def set_summary(text: str, value: str, render: str) -> str:
+    """Make VALUE the summary, in place of any, of an item rendered by RENDER."""
+    lines = text.splitlines(keepends=True)
+    start = header_end(text)
+    more = _more(lines, start)
+    head = "".join(lines[:start])
+    rest = "".join(lines[more:] if more is not None else lines[start:]).lstrip("\n")
+    if more is None:
+        rest = f"{MORE[render]}\n" + (f"\n{rest}" if rest else "")
+    return head + ("\n" if head else "") + (f"{value.strip()}\n\n" if value.strip() else "") + rest
+
+
 def close_todos(text: str, today: date | None = None) -> str:
     """Mark open :noexport: TODO headings DONE with a CLOSED stamp."""
     today = today or date.today()

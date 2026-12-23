@@ -3,7 +3,7 @@
 Each is a directory holding a TOML file (``artifact.toml``, ``doc.toml``)
 that describes it and the files it serves.  This module holds what both
 kinds share: finding them, their access metadata, copying their files and
-making a new one from a file with ``myweb new``.
+making a new one from a file with ``myweb create``.
 
 A new item's TOML is made from a skeleton listing every attribute of its
 kind, with what the command line gave filled in and the rest blank.  The
@@ -56,18 +56,25 @@ def access_fields() -> tuple[Field, ...]:
 TITLE = Field("title", "str", "")
 DATE = Field("date", "date", "YYYY-MM-DD")
 SUMMARY = Field("summary", "str", "a sentence or two for listings and search")
+ORIGIN = Field("origin", "str", "the file it was made from, which \"myweb pull\" takes in again", derived=True)
 TAGS = Field("tags", "list", "keywords, listed in the tags taxonomy")
 
 
 @dataclass(frozen=True)
 class Kind:
-    name: str  # as given to "myweb new", eg "artifact"
+    name: str  # as given to "myweb create", eg "artifact"
     meta_file: str  # eg "artifact.toml"
     #: The attribute naming the main file, eg "entry"
     main: str
     fields: tuple[Field, ...]
     #: The directory holding the kind's items.
     root: Callable[[Config], Path]
+
+
+def origin(file: Path) -> str:
+    """The path of FILE as an item's TOML keeps it."""
+    path, home = file.expanduser().absolute(), Path.home()
+    return f"~/{path.relative_to(home)}" if path.is_relative_to(home) else str(path)
 
 
 def scan(root: Path, meta_file: str, error: type[Exception]) -> list[tuple[str, Path, dict]]:

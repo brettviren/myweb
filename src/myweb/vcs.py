@@ -47,6 +47,12 @@ def toplevel(path: Path) -> Path | None:
     return Path(proc.stdout.strip()) if proc.returncode == 0 else None
 
 
+def ignored(path: Path) -> bool:
+    """True if git ignores PATH, in an existing directory, or no repository holds it."""
+    return subprocess.run(["git", "-C", str(path.parent), "check-ignore", "-q", str(path)],
+                          capture_output=True).returncode != 1
+
+
 def changes(repo: Path) -> list[Path]:
     """The files of REPO not committed: changed, staged, deleted or new
     (less those ignored), as absolute paths."""

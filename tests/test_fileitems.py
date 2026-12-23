@@ -10,13 +10,13 @@ from myweb.cli import cli
 
 @pytest.fixture
 def run(site, tmp_path, monkeypatch):
-    """Run "myweb new" in SITE, with EDITOR running a script (default none)."""
+    """Run "myweb create" in SITE, with EDITOR running a script (default none)."""
     conf = tmp_path / "config.toml"
     conf.write_text(f'site = "{site}"\n')
 
     def go(*args, edit=None):
         monkeypatch.setenv("EDITOR", fake_editor(tmp_path, edit) if edit else "false")
-        return CliRunner().invoke(cli, ["-c", str(conf), "new", *args])
+        return CliRunner().invoke(cli, ["-c", str(conf), "create", *args])
 
     return go
 
@@ -64,7 +64,7 @@ def test_new_artifact_edits_skeleton(run, site, tmp_path):
     assert out.output.strip() == str(toml)
     assert made(toml) | {"date": ""} == {
         "title": "Given", "date": "", "summary": "Edited.", "tags": ["dune", "more"],
-        "entry": "some-new-artifact.html"}
+        "entry": "some-new-artifact.html", "origin": str(page)}
     assert (toml.parent / page.name).read_text() == "<html>hi</html>"
     (art,) = artifacts.load(site / "artifacts")
     assert art.entry == page.name and art.meta.tags == ["dune", "more"]
@@ -79,7 +79,7 @@ def test_new_doc_domain_and_no_edit(run, site, tmp_path):
     toml = site / "docs/dune/field-response" / docs.META
     assert made(toml) == {
         "date": __import__("datetime").date(2026, 1, 2), "authors": ["A. Person"],
-        "file": "Field Response.pdf", "visibility": "protected", "access": "dune"}
+        "file": "Field Response.pdf", "origin": str(pdf), "visibility": "protected", "access": "dune"}
     assert (toml.parent / pdf.name).read_bytes() == b"%PDF"
     (doc,) = docs.load(site / "docs")
     assert doc.group == "dune" and doc.meta.access == "dune" and doc.meta.title == "dune/field-response"
@@ -153,8 +153,8 @@ def test_org_item_summary(run, site):
         assert out.exit_code == 0, out.output
         return (site / f"content/posts/{slug}/{slug}.org").read_text()
 
-    # No place for it in the archetype: it starts the body.
-    assert text("a", "--summary", "About $x.", "-m", "More.").endswith("\n\nAbout $x.\n\nMore.\n")
+    # No place for it in the archetype: it goes before the body.
+    assert text("a", "--summary", "About $x.", "-m", "More.").endswith("\n\nAbout $x.\n\n#+hugo: more\n\nMore.\n")
     arch = site / "archetypes/default.org"
     for place in ("Summary sentence.", "$summary"):
         arch.write_text(f"#+title: $title\n\n{place}\n\n#+hugo: more\n\n$body\n")

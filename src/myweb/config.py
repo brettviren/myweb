@@ -128,9 +128,11 @@ class Config:
     search: list[str] = field(default_factory=lambda: ["orgface", "search"])
     browser: str = "xdg-open"
     server_port: int = 1313
-    #: The old talks tree, only ever read, and the talks dataset.
-    talks_source: Path = field(default_factory=lambda: expand("~/sync/talks"))
+    #: The talks dataset.
     talks_dest: Path = field(default_factory=lambda: expand("~/keep/talks"))
+    #: The old tree each taxon is migrated from, only ever read, by the
+    #: taxon's name: its "migrate_from", or of talks their "source".
+    migrate_from: dict[str, Path] = field(default_factory=dict)
     #: The [talks] settings of the site, then the user: audience,
     #: visibility, access defaults, also per [talks.group.<name>].
     talks: dict = field(default_factory=dict)
@@ -309,8 +311,11 @@ def load(
     cfg.artifacts = _merge(sitecfg.get("artifacts", {}), user.get("artifacts", {}))
     cfg.docs = _merge(sitecfg.get("docs", {}), user.get("docs", {}))
     cfg.sync = _merge(sitecfg.get("sync", {}), user.get("sync", {}))
-    cfg.talks_source = expand(env.get("MYWEB_TALKS_SOURCE") or talks.get("source", cfg.talks_source))
     cfg.talks_dest = expand(env.get("MYWEB_TALKS_DEST") or talks.get("dest", cfg.talks_dest))
+    tables = {**merged.get("taxon", {}), "artifacts": cfg.artifacts, "docs": cfg.docs, "talks": cfg.talks}
+    cfg.migrate_from = {n: expand(t["migrate_from"]) for n, t in tables.items() if t.get("migrate_from")}
+    if env.get("MYWEB_TALKS_SOURCE") or "talks" not in cfg.migrate_from:
+        cfg.migrate_from["talks"] = expand(env.get("MYWEB_TALKS_SOURCE") or talks.get("source", "~/sync/talks"))
     cfg.publish_targets = list(
         user.get("publish_targets", sitecfg.get("publish_targets", cfg.publish_targets))
     )

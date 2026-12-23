@@ -1,6 +1,6 @@
 ;;; myweb.el --- ox-hugo export for myweb page bundles  -*- lexical-binding: t -*-
 
-;; Used by "myweb export" in batch and may be loaded in an interactive
+;; Used by "myweb refresh" in batch and may be loaded in an interactive
 ;; Emacs so that saving with `org-hugo-auto-export-mode' gives the same
 ;; result.
 

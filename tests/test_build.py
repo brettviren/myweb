@@ -79,17 +79,30 @@ def test_sources_and_anchors(hugo_site, tmp_path):
 @pytest.mark.skipif(not have_ox_hugo(), reason="needs emacs with ox-hugo")
 def test_publish(hugo_site, site):
     from conftest import git
-    from myweb import authoring
+    from myweb import authoring, itemedit
 
     cfg = hugo_site
     cfg.agenda = "none"
     add_post(cfg, "wip", draft="true")
-    done = authoring.publish(cfg, find(cfg, "wip"), deploy_it=False)
+    done = authoring.publish(cfg, itemedit.find(cfg, "wip"), deploy_it=False)
     bundle = find(cfg, "wip")
     assert not bundle.meta().draft
     assert (bundle.path / "index.md").exists()
     assert done.tag == "posts/wip/v1"
     assert (bundle.path / "version.txt").exists()
     assert git(site, "status", "--porcelain", "--", "content") == ""
-    again = authoring.publish(cfg, bundle, deploy_it=False)
+    again = authoring.publish(cfg, itemedit.find(cfg, "wip"), deploy_it=False)
     assert again.tag == "posts/wip/v2"
+
+
+@pytest.mark.hugo
+@pytest.mark.skipif(not have_hugo(), reason="needs hugo")
+def test_hugo_takes_the_summary_of_a_note(hugo_site, site, tmp_path):
+    from myweb import authoring, deploy
+    cfg = hugo_site
+    (site / "layouts/section.html").write_text(
+        '{{ define "main" }}{{ range .Pages }}<i>{{ .Summary | plainify }}</i>{{ end }}{{ end }}')
+    authoring.new(cfg, "notes", "N", body="The body.", summary="The summary.")
+    deploy.deploy(cfg, cfg.target("all"), dest=tmp_path / "www", drafts=True)
+    page = (tmp_path / "www/notes/index.html").read_text()
+    assert "The summary." in page and "The body." not in page

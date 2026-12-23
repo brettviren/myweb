@@ -1,6 +1,6 @@
 """Talks from the talks dataset as Hugo pages.
 
-Every ``talk.json`` under the talks dataset (see talks.py) becomes a page
+Every ``talk.json`` under the talks dataset (see migration.py) becomes a page
 at ``talks/<group>/<YYYY>/<MM>/<DD>/<topic>/``.  For each build myweb
 writes the pages a target gets as leaf bundles under its cache and mounts
 them as ``content/talks``, so the site dataset holds no generated files

@@ -7,10 +7,12 @@ from datetime import date
 from pathlib import Path
 from string import Template
 
-from . import agenda, artifacts, deploy, docs, export, fileitems, itemedit, orgmeta, orgsource, talkwork, vcs, version
+from . import (agenda, artifacts, commit as committing, deploy, docs, export, fileitems, itemedit, orgmeta, orgsource,
+               talkwork, vcs, version)
 from . import editor as editing
 from .config import Config, ConfigError, Taxon
 from .fileitems import ItemError, Kind
+from .itemedit import Item, ItemEditError
 from .site import Bundle, slugify
 
 
@@ -40,6 +42,18 @@ def org_date(day: date, active: bool = True) -> str:
     return f"<{stamp}>" if active else f"[{stamp}]"
 
 
+def source_text(cfg: Config, taxon: Taxon, slug: str, title: str, tags: list[str], when: date,
+                body: str = "", summary: str = "") -> str:
+    """The org source of a new item, from its taxon's archetype."""
+    template = archetype(cfg, taxon)
+    text = template.safe_substitute(
+        title=title, date=when.isoformat(), slug=slug, section=taxon.section, tags=" ".join(tags),
+        body=body, summary=summary or SUMMARY_PLACEHOLDER)
+    if summary and "summary" not in template.get_identifiers():
+        text = orgmeta.set_summary(text, summary, taxon.render)
+    return text
+
+
 def new(
     cfg: Config,
     taxon_name: str,
@@ -53,7 +67,7 @@ def new(
 ) -> Created:
     """Start a draft org item of TAXON_NAME from its archetype.  SUMMARY
     goes where the archetype has $summary or the placeholder sentence, else
-    is the first paragraph of the body."""
+    before the body."""
     taxon = cfg.taxon(taxon_name)
     slug = slug or slugify(title)
     if not slug:
@@ -62,18 +76,7 @@ def new(
     if bundle.path.exists():
         raise ConfigError(f"{bundle.name} already exists: {bundle.path}")
     today = today or date.today()
-    template = archetype(cfg, taxon)
-    if summary and "summary" not in template.get_identifiers():
-        body = f"{summary}\n\n{body}".rstrip()
-    text = template.safe_substitute(
-        title=title,
-        date=today.isoformat(),
-        slug=slug,
-        section=taxon.section,
-        tags=" ".join(tags or []),
-        body=body,
-        summary=summary or SUMMARY_PLACEHOLDER,
-    )
+    text = source_text(cfg, taxon, slug, title, tags or [], today, body, summary)
     if deadline:
         text = text.rstrip("\n") + (
             f'\n\n* TODO Write "{title}"{" " * 8}:noexport:\n'
@@ -87,7 +90,7 @@ def new(
     return created
 
 
-#: What "myweb new" adds a file as, rather than writing an org item.
+#: What "myweb create" adds a file as, rather than writing an org item.
 FILE_KINDS: dict[str, Kind] = {k.name: k for k in (artifacts.KIND, docs.KIND)}
 
 
@@ -139,6 +142,7 @@ def new_file(
     path = fileitems.destination(kind, kind.root(cfg), slug, domain)
     values = fileitems.check(kind, given, file.name)
     values.setdefault(kind.main, file.name)
+    values.setdefault("origin", fileitems.origin(file))
     values.setdefault("date", (today or date.today()).isoformat())
     if edit and any(f.key not in given and not f.derived for f in kind.fields):
         values = editing.edit_valid(
@@ -160,7 +164,7 @@ def ensure_ids(bundle: Bundle, dry_run: bool = False) -> list[tuple[str, str]]:
 
 @dataclass
 class Published:
-    bundle: Bundle
+    item: Item
     tag: str = ""
     stamps: list[version.Stamp] = field(default_factory=list)
     results: list[deploy.Result] = field(default_factory=list)
@@ -177,14 +181,45 @@ def _set_draft(bundle: Bundle, draft: bool) -> None:
 
 def publish(
     cfg: Config,
-    bundle: Bundle,
+    item: Item,
     targets: list[str] | None = None,
     commit: bool = True,
     deploy_it: bool = True,
 ) -> Published:
-    """Flip draft, export, commit, stamp, tag, build and deploy."""
+    """Make ITEM no longer a draft, commit it, then build and deploy.
+
+    An org item is also exported, stamped and, if its taxon says so, tagged.
+    A talk is refreshed and needs its PDF, an artifact or a doc its file."""
+    result = Published(item)
+    if item.bundle is not None:
+        _publish_bundle(cfg, item.bundle, result, commit)
+    else:
+        _publish_files(cfg, item)
+        if commit:
+            for plan in committing.plan(cfg, [item]):
+                committing.commit(plan, f"publish {item.name}")
+    if deploy_it:
+        for name in targets or cfg.publish_targets:
+            result.results.append(deploy.deploy(cfg, cfg.target(name)))
+    return result
+
+
+def _publish_files(cfg: Config, item: Item) -> None:
+    if item.kind == "talk":
+        data, _ = talkwork.refreshed(item.dir)
+        if not talkwork.pdf_path(item.dir, data):
+            raise ItemEditError(f"{item.name}: will not publish a talk without its PDF")
+        data.pop("draft", None)
+        talkwork.write(item.dir, data)
+        return
+    main = itemedit.source(item)
+    if not main.exists():
+        raise ItemEditError(f"{item.name}: will not publish it without its {main.name}")
+    itemedit.set_fields(cfg, item, {"draft": False})
+
+
+def _publish_bundle(cfg: Config, bundle: Bundle, result: Published, commit: bool) -> None:
     site = cfg.site
-    result = Published(bundle)
     problems = bundle.meta().problems()
     if problems:
         raise ConfigError(f"{bundle.name}: " + "; ".join(problems))
@@ -203,7 +238,3 @@ def publish(
             num = len(vcs.tags(site, prefix + "*")) + 1
             result.tag = f"{prefix}{num}"
             vcs.tag(site, result.tag, f"publish {bundle.name} revision {num}")
-    if deploy_it:
-        for name in targets or cfg.publish_targets:
-            result.results.append(deploy.deploy(cfg, cfg.target(name)))
-    return result

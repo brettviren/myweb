@@ -1,13 +1,5 @@
-import json
-import os
-from datetime import date
-
-import pytest
-from click.testing import CliRunner
-
 from conftest import fake_editor
-from myweb import editor, talkwork
-from myweb.cli import cli
+from myweb import editor
 from myweb.config import Config
 
 
@@ -19,37 +11,6 @@ def test_command_precedence(tmp_path):
     cfg.editor = ["emacsclient", "-c"]
     assert editor.command(cfg, {"EDITOR": "nano"}) == ["emacsclient", "-c"]
     assert editor.is_emacsclient(cfg.editor) and not editor.is_emacsclient(["nano"])
-
-
-def test_description_round_trip(tmp_path):
-    talk = talkwork.new(tmp_path, "dune", "A Talk", when=date(2026, 1, 2), setupfile=str(tmp_path / "x"))
-    talkwork.describe(tmp_path, talk, keywords=["GDML", "Phlex"], summary="One.")
-    text = talkwork.description_text(talk, tmp_path)
-    assert "venue:\n" in text and "keywords: GDML, Phlex" in text and "dune/2026/01/02/a-talk" in text
-    assert talkwork.changes(talk, talkwork.parse_description(text)) == {}
-    edited = (text.replace("venue:", "venue: CM").replace("keywords: GDML, Phlex", "keywords:")
-              .replace("One.", "First\nline.\n\nSecond."))
-    assert talkwork.changes(talk, talkwork.parse_description(edited)) == {
-        "venue": "CM", "keywords": [], "summary": "First line.\n\nSecond."}
-    with pytest.raises(talkwork.TalkWorkError):
-        talkwork.parse_description("color: blue\n")
-
-
-def test_describe_edit(site, tmp_path, monkeypatch):
-    keep = tmp_path / "keep"
-    talk = talkwork.new(keep, "dune", "A Talk", when=date(2026, 1, 2), setupfile=str(tmp_path / "x"))
-    conf = tmp_path / "config.toml"
-    conf.write_text(f'site = "{site}"\n[talks]\ndest = "{keep}"\n')
-    monkeypatch.setenv("EDITOR", fake_editor(tmp_path, r"""sed -i 's/^venue:.*/venue: CM/; s/^summary:$/summary: Edited./' "$1" """))
-    out = CliRunner().invoke(cli, ["-c", str(conf), "talks", "describe", "-e", "a-talk"])
-    assert out.exit_code == 0, out.output
-    assert "setting summary, venue" in out.output
-    data = talkwork.read(talk)
-    assert data["venue"] == "CM" and data["summary"] == "Edited."
-
-    monkeypatch.setenv("EDITOR", "true")  # saves nothing
-    out = CliRunner().invoke(cli, ["-c", str(conf), "talks", "describe", "-e", "a-talk"])
-    assert out.exit_code == 0 and "unchanged" in out.output
 
 
 def test_open_live_runs_plain_editor(tmp_path, monkeypatch):

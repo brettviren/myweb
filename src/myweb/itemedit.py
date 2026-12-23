@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from . import artifacts, docs, editor, fileitems, talkpages, talkwork, tomlwrite
+from . import artifacts, docs, editor, fileitems, orgmeta, talkwork, tomlwrite
 from .config import Config, ConfigError, match_name
 from .site import Bundle, bundles
 
@@ -125,6 +125,13 @@ def _lookup(cfg: Config, name: str, taxon: str | None, domain: str | None, by) -
     return by([i for i in have if i.taxon == lead], rest) if lead else []
 
 
+def matching(cfg: Config, pattern: str, taxon: str | None = None, domain: str | None = None) -> list[Item]:
+    """Every item, perhaps none, that PATTERN names or matches."""
+    named = _lookup(cfg, pattern, taxon, domain, _named)
+    names = {i.name for i in named}
+    return named + [i for i in _lookup(cfg, pattern, taxon, domain, _matching) if i.name not in names]
+
+
 def _none(cfg: Config, name: str, taxon: str | None, domain: str | None) -> ConfigError:
     where = " and ".join(w for w in (taxon and canonical(cfg, taxon), domain and f"domain {domain}") if w)
     return ConfigError(f"no item {name!r}" + (f" in {where}" if where else ""))
@@ -159,10 +166,10 @@ def title(item: Item) -> str:
         return item.bundle.meta().title
     if item.kind == "talk":
         return str(talkwork.read(item.dir).get("title") or "")
-    return str(_toml(item)[0].get("title") or "")
+    return str(toml_of(item)[0].get("title") or "")
 
 
-def _toml(item: Item) -> tuple[dict, fileitems.Kind]:
+def toml_of(item: Item) -> tuple[dict, fileitems.Kind]:
     """The content of the TOML file of ITEM, an artifact or doc, and its kind."""
     kind = artifacts.KIND if item.kind == "artifact" else docs.KIND
     path = item.dir / kind.meta_file
@@ -179,7 +186,7 @@ def source(item: Item) -> Path:
         return item.bundle.source
     if item.kind == "talk":
         return talkwork.source(item.dir)
-    data, kind = _toml(item)
+    data, kind = toml_of(item)
     name = data.get(kind.main) or (artifacts.ENTRY if item.kind == "artifact" else "")
     if not name:
         raise ItemEditError(f"{item.name} names no {kind.main} in {kind.meta_file}")
@@ -213,10 +220,23 @@ def paths(item: Item, what: str) -> list[Path]:
 # Metadata as text.
 
 
+def write_toml(item: Item, data: dict) -> list[str]:
+    """Write DATA as ITEM's TOML: the attributes of its kind, checked, then
+    any others as they are.  Return where written, none if unchanged."""
+    old, kind = toml_of(item)
+    path = item.dir / kind.meta_file
+    known = {f.key for f in kind.fields}
+    values, was = (fileitems.check(kind, {k: v for k, v in d.items() if k in known}) for d in (data, old))
+    extra, had = ({k: v for k, v in d.items() if k not in known} for d in (data, old))
+    if (values, extra) == (was, had):
+        return []
+    path.write_text(fileitems.toml(kind, values) + (("\n" + tomlwrite.dumps(extra)) if extra else ""))
+    return [str(path)]
+
+
 def _edit_toml_item(cfg: Config, item: Item) -> list[str]:
     """Edit the artifact.toml or doc.toml of ITEM."""
-    data, kind = _toml(item)
-    path = item.dir / kind.meta_file
+    data, kind = toml_of(item)
     known = {f.key for f in kind.fields}
     mine = fileitems.check(kind, {k: v for k, v in data.items() if k in known})
 
@@ -228,12 +248,7 @@ def _edit_toml_item(cfg: Config, item: Item) -> list[str]:
 
     skeleton = fileitems.skeleton(kind, mine, f"Metadata of {item.name}, all of {kind.meta_file}.")
     values = editor.edit_valid(cfg, skeleton, parse, (fileitems.ItemError,))
-    if values == mine:
-        return []
-    # Attributes the kind does not know are kept as they were.
-    extra = {k: v for k, v in data.items() if k not in known}
-    path.write_text(fileitems.toml(kind, values) + (("\n" + tomlwrite.dumps(extra)) if extra else ""))
-    return [str(path)]
+    return write_toml(item, {k: v for k, v in data.items() if k not in known} | values)
 
 
 def _edit_talk(cfg: Config, item: Item) -> list[str]:
@@ -250,3 +265,51 @@ def edit_metadata(cfg: Config, item: Item) -> list[str]:
     if item.kind in ("artifact", "doc"):
         return _edit_toml_item(cfg, item)
     raise ItemEditError(f"{item.name} keeps its metadata in its org source")
+
+
+#: The attributes set_fields can set of each kind of item.
+SETTABLE = {
+    "bundle": ("title", "date", "tags", "summary", "audience", "visibility", "access", "draft"),
+    "talk": ("title", "subtitle", "authors", "tags", "summary", "venue", "event_url", "audience", "visibility",
+             "access", "draft"),
+    "artifact": ("title", "date", "tags", "summary", "audience", "visibility", "access", "draft"),
+    "doc": ("title", "date", "authors", "tags", "summary", "audience", "visibility", "access", "draft"),
+}
+
+
+def set_fields(cfg: Config, item: Item, fields: dict) -> list[str]:
+    """Set FIELDS, by the names of SETTABLE, of ITEM whatever its kind.  A
+    blank value clears one.  Return where written, none if unchanged."""
+    if wrong := [k for k in fields if k not in SETTABLE[item.kind]]:
+        raise ItemEditError(f"{', '.join(wrong)} can not be set of {item.name}, of {item.kind}s only: "
+                            + ", ".join(SETTABLE[item.kind]))
+    if not fields.get("title", "x").strip():
+        raise ItemEditError("a title can not be blank")
+    if item.kind == "bundle":
+        return _set_org(item, fields)
+    if item.kind == "talk":
+        data = talkwork.read(item.dir)
+        for key, val in fields.items():
+            key = {"tags": "keywords"}.get(key, key)
+            if key == "draft" and not val:
+                data.pop("draft", None)
+            elif key in data or val:
+                data[key] = val
+        return talkwork.set_metadata(cfg.talks_dest, item.dir, data)
+    return write_toml(item, toml_of(item)[0] | fields)
+
+
+def _set_org(item: Item, fields: dict) -> list[str]:
+    render = item.bundle.taxon.render
+    keys = {"tags": "tags[]", "draft": "draft"} if render == "hugo" else {"tags": "hugo_tags", "draft": "hugo_draft"}
+    old = text = item.bundle.source.read_text()
+    for key, val in fields.items():
+        if key == "summary":
+            text = orgmeta.set_summary(text, val, render)
+            continue
+        val = " ".join(val) if key == "tags" else str(val).lower() if key == "draft" else " ".join(str(val).split())
+        text = orgmeta.set_keyword(text, keys.get(key, key), val)
+    if text == old:
+        return []
+    item.bundle.source.write_text(text)
+    return [str(item.bundle.source)]

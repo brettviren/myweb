@@ -148,6 +148,7 @@ KIND = fileitems.Kind(
         fileitems.SUMMARY,
         fileitems.TAGS,
         fileitems.Field("entry", "str", f"the file listings link, default {ENTRY}", derived=True),
+        fileitems.ORIGIN,
         *fileitems.access_fields(),
     ),
     root,

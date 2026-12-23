@@ -25,20 +25,22 @@ from . import (
     fileitems,
     export as exporting,
     hugo,
+    importers,
+    install as installing,
     itemedit as itemediting,
+    listing,
+    migration,
+    refresh as refreshing,
     server,
-    setup as setting,
     site as sites,
     siteindex,
     status as statusing,
     sync as syncing,
     talkpages,
-    talks as talking,
     talkwork as talkworking,
     vcs,
-    version as versioning,
 )
-from .config import Config, ConfigError, load, xdg_dir
+from .config import Config, ConfigError, load
 
 CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"], "max_content_width": 96}
 ERRORS = (
@@ -47,7 +49,7 @@ ERRORS = (
     hugo.HugoError,
     deploy.DeployError,
     siteindex.SearchError,
-    talking.TalksError,
+    migration.MigrationError,
     talkpages.TalkError,
     editing.EditorError,
     itemediting.ItemEditError,
@@ -103,8 +105,47 @@ def _date(ctx, param, value):
         raise click.BadParameter("give a date as YYYY-MM-DD") from None
 
 
+def _text(ctx, param, value):
+    """An option's text, read from stdin if it is "-"."""
+    return sys.stdin.read().strip() if value == "-" else value
+
+
+def _options(*options):
+    """A decorator adding OPTIONS, in order."""
+    def add(func):
+        for option in reversed(options):
+            func = option(func)
+        return func
+    return add
+
+
+#: Where to look for the items named on the command line.
+where_options = _options(
+    click.option("-t", "--taxon", help="Look only in this taxon, singular or plural."),
+    click.option("-D", "--domain", default=None,
+                 help="Look only in this domain, the top directory of a talk or of a nested artifact or doc."),
+)
+#: The attributes "create" and "edit" can give an item.
+summary_option = click.option("--summary", callback=_text,
+                              help='A sentence or two for listings and search; "-" reads it from stdin.')
+access_options = _options(
+    click.option("--audience", type=click.Choice(fileitems.AUDIENCES),
+                 help="Which targets get the item: those for work, personal or both."),
+    click.option("--visibility", type=click.Choice(fileitems.VISIBILITIES),
+                 help="Whether the item is listed (public), only reachable by its URL (unlisted) "
+                      "or behind a password (protected)."),
+    click.option("--access", help="The access realm of a protected item: one of the realms of the targets that get it."),
+)
+commit_option = click.option("--commit", is_flag=True, help='Then commit it, as "myweb commit" does.')
+
+
+def _commit(cfg: Config, items: list[itemediting.Item], message: str) -> None:
+    for p in committing.plan(cfg, items):
+        click.echo(f"committed: {committing.commit(p, message)}")
+
+
 FILE_KINDS = tuple(authoring.FILE_KINDS)
-#: The kinds of item each option of "myweb new" is for, if not all.
+#: The kinds of item each option of "myweb create" is for, if not all.
 NEW_ONLY = {
     "--deadline": ("bundle",),
     "--message": ("bundle",),
@@ -139,15 +180,10 @@ def _open(cfg: Config, path: Path) -> None:
 @click.option("--date", "date_opt", callback=_date, metavar="YYYY-MM-DD",
               help="The item's date, default today.  A talk's date is also in its path.")
 @click.option("--title", "title_opt", help="The title of a FILE, which the editor otherwise asks for.")
-@click.option("--summary", help="A sentence or two for listings and search.  It starts the text of an org item.")
+@summary_option
 @click.option("--author", "authors", multiple=True,
               help="An author of a doc or talk, may repeat.  A talk's default is from its setupfile.")
-@click.option("--audience", type=click.Choice(fileitems.AUDIENCES),
-              help="Which targets get the item: those for work, personal or both.")
-@click.option("--visibility", type=click.Choice(fileitems.VISIBILITIES),
-              help="Whether the item is listed (public), only reachable by its URL (unlisted) "
-                   "or behind a password (protected).")
-@click.option("--access", help="The access realm of a protected item: one of the realms of the targets that get it.")
+@access_options
 @click.option("--draft", is_flag=True, help="Mark a FILE draft, out of builds without --drafts.")
 @click.option("-d", "--deadline", callback=_date, metavar="YYYY-MM-DD",
               help="Add a TODO with this deadline to an org item and put it in org-agenda.")
@@ -155,7 +191,7 @@ def _open(cfg: Config, path: Path) -> None:
 @click.option("--no-edit", is_flag=True,
               help="Do not open your editor: on a FILE's attributes, or on the source of a talk or org item.")
 @pass_config
-def new(cfg: Config, taxon, title, tags, slug, domain, date_opt, title_opt, summary, authors,
+def create(cfg: Config, taxon, title, tags, slug, domain, date_opt, title_opt, summary, authors,
         audience, visibility, access, draft, deadline, message, no_edit):
     """Create a new item of TAXON from TITLE or FILE.
 
@@ -166,11 +202,11 @@ def new(cfg: Config, taxon, title, tags, slug, domain, date_opt, title_opt, summ
     otherwise.
 
     For an org taxon, TITLE starts a draft org item from the taxon's
-    archetype, which your editor opens.
+    archetype, which your editor opens.  Its summary starts its text.
 
     For talk, TITLE starts a draft talk at DOMAIN/YYYY/MM/DD/SLUG of the
     talks dataset: an org-beamer source, which your editor opens, and its
-    talk.json.  "myweb talks refresh" updates it from the built PDF.
+    talk.json.  "myweb refresh" updates it from the built PDF.
 
     For artifact or doc, FILE is copied in, to be served as it is: an
     artifact (eg an HTML page) or a doc (eg a PDF).  Its attributes go in
@@ -239,16 +275,29 @@ def _choose(found: list[itemediting.Item]) -> itemediting.Item:
 
 @cli.command(no_args_is_help=True)
 @click.argument("item")
-@click.option("-t", "--taxon", help="Look only in this taxon, singular or plural.")
-@click.option("-D", "--domain", default=None,
-              help="Look only in this domain, the top directory of a talk or of a nested artifact or doc.")
-@click.option("-w", "--what", default=itemediting.METADATA, show_default=True,
-              help="What of ITEM to edit: its metadata, its source, or a path or glob relative to its "
-                   "directory.")
+@where_options
+@click.option("-w", "--what",
+              help="What of ITEM to edit: its metadata (the default), its source, or a path or glob relative to "
+                   "its directory.")
 @click.option("--no-browser", is_flag=True, help="Do not open a browser on the preview of an org item.")
+@click.option("--title")
+@click.option("--subtitle", help="Of a talk.")
+@click.option("--date", "date_opt", callback=_date, metavar="YYYY-MM-DD", help="Not of a talk, whose path has it.")
+@click.option("--author", "authors", multiple=True, help="An author of a doc or talk, may repeat; replaces them all.")
+@click.option("-k", "--tag", "tags", multiple=True, help="A tag (a talk's keyword), may repeat; replaces them all.")
+@summary_option
+@click.option("--venue", help="Where a talk was given.")
+@click.option("--url", "event_url", help="The web page of a talk's event.")
+@access_options
+@click.option("--draft/--no-draft", default=None, help='Whether it is a draft.  "myweb publish" does more.')
+@commit_option
 @pass_config
-def edit(cfg: Config, item, taxon, domain, what, no_browser):
+def edit(cfg: Config, item, taxon, domain, what, no_browser, date_opt, authors, tags, commit, **attrs):
     """Edit ITEM: its metadata, its source or other files.
+
+    Given options for attributes of ITEM (--title to --draft), set those and
+    open no editor.  A blank value clears one.  A migrated talk's also go in
+    its review, so migrating it again, or "myweb pull", keeps them.
 
     ITEM is the slug of an item of any taxon (an org item, a talk, an
     artifact or a doc), or the path of one below its taxon's directory or
@@ -270,11 +319,21 @@ def edit(cfg: Config, item, taxon, domain, what, no_browser):
     is emacsclient, the source opens in the running Emacs and re-exports on
     each save; any other editor is waited for, then the item is exported.
     """
+    attrs = {k: v for k, v in attrs.items() if v is not None}
+    if date_opt:
+        attrs["date"] = date_opt.isoformat()
+    # A blank one among them is how to clear them.
+    attrs |= {k: [v for v in vals if v.strip()] for k, vals in (("authors", authors), ("tags", tags)) if vals}
+    if attrs and what:
+        fail(click.UsageError("give --what or attributes to set, not both"))
+    what = what or itemediting.METADATA
     try:
         found = _choose(itemediting.search(cfg, item, taxon, domain))
-        if what == itemediting.METADATA and found.bundle is None:
-            where = itemediting.edit_metadata(cfg, found)
+        if attrs or (what == itemediting.METADATA and found.bundle is None):
+            where = itemediting.set_fields(cfg, found, attrs) if attrs else itemediting.edit_metadata(cfg, found)
             click.echo("wrote " + ", ".join(where) if where else "unchanged")
+            if commit:
+                _commit(cfg, [found], f"myweb edit: {found.name}")
             return
         files = itemediting.paths(found, what)
         preview = found.bundle is not None and found.bundle.source in files
@@ -287,19 +346,92 @@ def edit(cfg: Config, item, taxon, domain, what, no_browser):
         if not no_browser:
             subprocess.Popen([cfg.browser, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
+        still_open = False
         for path in files:
             live, note = editing.open_live(cfg, path)
+            still_open |= live
             if note:
                 click.echo(f"note: {note}", err=True)
             if preview and path == found.bundle.source and not live and not note:
                 for done in exporting.export(cfg, [found.bundle]):
                     click.echo(f"exported {done.name}")
+        if commit and still_open:
+            click.echo(f"note: not committed as Emacs has it open, later: myweb commit {found.name}", err=True)
+        elif commit:
+            _commit(cfg, [found], f"myweb edit: {found.name}")
     except ERRORS as err:
         fail(err)
 
 
-STATUS_COLUMNS = ("FLAGS", "DEADLINE", "TODO", "WORDS", "FIGS", "CHANGED", "AUDIENCE", "ITEM", "TITLE")
-STATUS_FORMAT = "{:5} {:10} {:5} {:>6} {:>4} {:10} {:8} {:{width}}  {}"
+@cli.command("list")
+@click.argument("patterns", metavar="[PATTERN]...", nargs=-1)
+@click.option("-a", "--all", "every", is_flag=True, help="List all items.")
+@click.option("-t", "--taxon", "taxa", multiple=True, help="Only items of this taxon, singular or plural; may repeat.")
+@click.option("-D", "--domain", help="Only items in this domain, the top directory of a talk or of a nested artifact or doc.")
+@click.option("-k", "--tag", "tags", multiple=True, help="Only items with this tag (a talk's keyword); with all if repeated.")
+@click.option("--audience", type=click.Choice(fileitems.AUDIENCES), help="Only items for this audience.")
+@click.option("--visibility", type=click.Choice(fileitems.VISIBILITIES), help="Only items of this visibility.")
+@click.option("--access", help="Only items protected in this access realm.")
+@click.option("--draft/--no-draft", default=None, help="Only drafts, or none.")
+@click.option("--since", callback=_date, metavar="YYYY-MM-DD", help="Only items dated then or later.")
+@click.option("--until", callback=_date, metavar="YYYY-MM-DD", help="Only items dated then or earlier.")
+@click.option("-s", "--sort", type=click.Choice(list(listing.SORTS)), help="Order by this.  Default name.")
+@click.option("-r", "--reverse", is_flag=True, help="Reverse the order.")
+@click.option("-n", "--limit", type=click.IntRange(min=1), help="At most this many items (of each group).")
+@click.option("-g", "--group", type=click.Choice(list(listing.GROUPS)), help="Under headings by this, with counts.")
+@click.option("-c", "--columns", help='Columns of the table, comma separated; starting with "+", add to the default.  '
+                                      f'Any of {", ".join(listing.COLUMNS)}.')
+@click.option("-f", "--format", "fmt", type=click.Choice(listing.FORMATS), default="table", show_default=True,
+              help="A table, only the names or paths, JSON with every column, or an org list of links.")
+@click.option("--version", "versions", is_flag=True, help="Show versions and the state of version.txt stamps, "
+                                                          "of the site too if listing all of it.")
+@click.option("--stamp", is_flag=True, help="With --version, write the version.txt that are out of date.")
+@pass_config
+def list_(cfg: Config, patterns, every, sort, reverse, limit, group, columns, fmt, versions, stamp, **wanted):
+    """List the items of the taxa, or with no arguments the taxa.
+
+    Give any option, or PATTERNs, to list items: all or those the options
+    and any one of the PATTERNs select.  A PATTERN is as for "myweb edit": an
+    item's name, a part of it or a glob.
+
+    FLAGS are D for a draft, S for an org item whose export is stale and U
+    for an item with files not committed.  "myweb status" lists what is
+    still to do.
+
+    The version of an item is git's description of the last commit that
+    changed it, with "-dirty" if it has changes not committed.  Org items
+    and the site keep theirs in a version.txt.
+    """
+    given = click.get_current_context()
+    if all(given.get_parameter_source(p.name) == click.core.ParameterSource.DEFAULT for p in given.command.params):
+        try:
+            click.echo("\n".join(listing.overview(cfg)))
+        except ERRORS as err:
+            fail(err)
+        return
+    if stamp and not versions:
+        fail(click.UsageError("--stamp goes with --version"))
+    if group and fmt == "json":
+        fail(click.UsageError("--group is not for JSON"))
+    want = listing.Filter(patterns=patterns, **wanted)
+    try:
+        shown = listing.columns(columns) if columns else list(listing.VERSIONED if versions else listing.DEFAULT)
+        rows = listing.arrange(listing.select(cfg, want), sort or "name", reverse, None if group else limit)
+        groups = [(f"{head} ({len(mine)})", mine[:limit]) for head, mine in listing.grouped(rows, group)] if group \
+            else [("", rows)]
+        listing.add_details(cfg, rows, {"table": shown, "json": None}.get(fmt, []), stamp)
+        for num, (head, mine) in enumerate(groups):
+            if head:
+                click.echo(("\n" if num else "") + (f"* {head}" if fmt == "org" else head))
+            for line in listing.render(mine, fmt, shown):
+                click.echo(line)
+        if versions and fmt == "table" and want == listing.Filter() and limit is None:
+            found, state = listing.site_version(cfg, stamp)
+            click.echo(f"site: {state} {found}")
+    except ERRORS as err:
+        fail(err)
+    if not rows:
+        click.echo("no items", err=True)
 
 
 @cli.command()
@@ -324,15 +456,8 @@ def status(cfg: Config, tag, taxa, every, uncommitted):
         fail(err)
     if uncommitted:
         rows = [r for r in rows if r.uncommitted]
-    names = [r.name + ("" if r.visibility == "public" else f" [{r.visibility}]") for r in rows]
-    width = max(map(len, names), default=0)
     if rows:
-        click.echo(STATUS_FORMAT.format(*STATUS_COLUMNS, width=width))
-    for r, name in zip(rows, names):
-        flags = ("D" if r.draft else "-") + ("S" if r.stale else "-") + ("U" if r.uncommitted else "-")
-        due = r.deadline.isoformat() if r.deadline else "-"
-        click.echo(STATUS_FORMAT.format(flags, due, r.todo or "-", r.words, r.figures, f"{r.modified:%Y-%m-%d}",
-                                        r.audience, name, r.title, width=width))
+        click.echo("\n".join(listing.table(rows, listing.STATUS)))
     if not rows:
         click.echo("no uncommitted items" if uncommitted else "no drafts" if not every else "no items", err=True)
 
@@ -372,19 +497,70 @@ def commit(cfg: Config, items, every, taxon, domain, message, dry_run):
         fail(err)
 
 
-@cli.command()
+@cli.command(no_args_is_help=True)
 @click.argument("items", nargs=-1)
-@click.option("-f", "--force", is_flag=True, help="Export even if index.md is newer than the org.")
+@click.option("-a", "--all", "every", is_flag=True,
+              help="Every item, or those of -t and -D, less org items and talks that are up to date.")
+@where_options
+@click.option("-n", "--dry-run", is_flag=True, help="Only say what would change.")
+@commit_option
 @pass_config
-def export(cfg: Config, items, force):
-    """Export ox-hugo ITEMS (default all stale) from org to markdown."""
+def refresh(cfg: Config, items, every, taxon, domain, dry_run, commit):
+    """Bring what is derived from the files of ITEMS up to date with them.
+
+    An org item is exported by ox-hugo to markdown (builds do that too).  A
+    talk's talk.json gets the title of its org source and the pages and such
+    of its PDF, so do this once the PDF is rebuilt.  An artifact or doc with
+    no title gets the one in its HTML or PDF.  ITEMS are named as for
+    "myweb edit", but not by pattern.
+    """
+    if bool(items) == every:
+        fail(click.UsageError("name ITEMS or give --all" + (", not both" if every else "")))
     try:
-        todo = [sites.find(cfg, i) for i in items] if items else sites.bundles(cfg)
-        done = exporting.export(cfg, todo, force=force or bool(items))
+        if every:
+            found = itemediting.items(cfg, taxon and itemediting.canonical(cfg, taxon), domain)
+        else:
+            found = [itemediting.find(cfg, i, taxon, domain) for i in items]
+        done = refreshing.refresh(cfg, found, force=not every, dry_run=dry_run)
+        for res in done:
+            for line in res.warnings:
+                click.echo(f"warning: {res.item.name}: {line}", err=True)
+            if res.changed:
+                click.echo(f"{res.item.name}: {'would change' if dry_run else 'changed'} {', '.join(res.changed)}")
+            elif not every:
+                click.echo(f"{res.item.name}: unchanged")
+        if commit and not dry_run and (changed := [r.item for r in done if r.changed]):
+            _commit(cfg, changed, "")
     except ERRORS as err:
         fail(err)
-    for bundle in done:
-        click.echo(f"exported {bundle.name}")
+
+
+@cli.command(no_args_is_help=True)
+@click.argument("item")
+@where_options
+@click.option("-f", "--from", "src", type=click.Path(exists=True, path_type=Path),
+              help="Where it is now, if it moved: a file or directory.")
+@commit_option
+@pass_config
+def pull(cfg: Config, item, taxon, domain, src, commit):
+    """Bring in changes made to ITEM where it came from.
+
+    A migrated item (see "myweb migrate") is migrated again from its old
+    tree, keeping its review and attributes; for a talk, artifact or doc a
+    new group there moves it.  For an artifact or doc made by "myweb create"
+    its file is copied again.
+    """
+    try:
+        found = itemediting.find(cfg, item, taxon, domain)
+        came, name = importers.pull(cfg, found, src)
+        click.echo(f"pulled {came} -> {name}")
+        if commit:
+            if came.startswith(("/", "~")):
+                _commit(cfg, [found], f"myweb pull: {name}")
+            else:  # it may have moved, and the state changed
+                migration.commit(importers.state(cfg, found.taxon), f"myweb pull: {came} into {name}")
+    except ERRORS as err:
+        fail(err)
 
 
 @cli.command(no_args_is_help=True)
@@ -436,18 +612,25 @@ def ids(cfg: Config, items, every, dry_run, commit):
 
 @cli.command(no_args_is_help=True)
 @click.argument("item")
+@where_options
 @click.option("-T", "--target", "targets", multiple=True, help="Deploy to this target, may repeat.  Default from config.")
 @click.option("--no-commit", is_flag=True, help="Do not save, stamp or tag.")
 @click.option("--no-deploy", is_flag=True, help="Do not build and deploy.")
 @pass_config
-def publish(cfg: Config, item, targets, no_commit, no_deploy):
-    """Make ITEM no longer a draft, record it, then build and deploy."""
+def publish(cfg: Config, item, taxon, domain, targets, no_commit, no_deploy):
+    """Make ITEM no longer a draft, commit it, then build and deploy.
+
+    ITEM, named as for "myweb edit" but not by pattern, may be of any taxon.
+    An org item is also exported, its headlines given ids, and its version
+    stamped and, if its taxon says so, tagged.  A talk is first refreshed and
+    must have its PDF, an artifact or a doc its file.
+    """
     try:
-        bundle = sites.find(cfg, item)
-        done = authoring.publish(cfg, bundle, list(targets), not no_commit, not no_deploy)
+        found = itemediting.find(cfg, item, taxon, domain)
+        done = authoring.publish(cfg, found, list(targets), not no_commit, not no_deploy)
     except ERRORS as err:
         fail(err)
-    click.echo(f"published {bundle.name}")
+    click.echo(f"published {found.name}")
     if done.tag:
         click.echo(f"tagged {done.tag}")
     for result in done.results:
@@ -516,25 +699,6 @@ def deploy_(cfg: Config, target_names, every, dest, remote, drafts, no_export, q
             deploy.ship(cfg, result, dest, remote)
             for where in result.synced:
                 click.echo(f"deployed {target.name} to {where}")
-    except ERRORS as err:
-        fail(err)
-
-
-@cli.command()
-@click.argument("items", nargs=-1)
-@click.option("-u", "--update", is_flag=True, help="Write version.txt files that are out of date.")
-@pass_config
-def version(cfg: Config, items, update):
-    """Show (or update) the version stamps of ITEMS and of the site."""
-    try:
-        todo = [sites.find(cfg, i) for i in items] if items else sites.bundles(cfg)
-        paths = [b.path for b in todo] + ([] if items else [cfg.site])
-        for path in paths:
-            st = versioning.stamp(cfg.site, path, write=update)
-            name = path.relative_to(cfg.site) if path != cfg.site else "(site)"
-            first = st.new.split("\n", 1)[0] or "(uncommitted)"
-            mark = ("updated" if update else "stale") if st.changed else "ok"
-            click.echo(f"{mark:7} {first:30} {name}")
     except ERRORS as err:
         fail(err)
 
@@ -629,24 +793,24 @@ def sync_(cfg: Config, peers, content, datasets, pull_only, push_only, save, on_
                    + "".join(f'  [sync.peer.{p.name}]\n  url = "{p.url}"\n' for p in chosen))
 
 
-def _setup_sync(method, when, just_print, force, unitdir, cfg: Config) -> None:
+def _install_sync(method, when, just_print, force, unitdir, cfg: Config) -> None:
     try:
         if method == "git":
             raise ConfigError("sync runs by systemd or cron, not git hooks")
         if method == "cron":
-            line = setting.sync_cron_line(when or "17 3 * * *")
+            line = installing.sync_cron_line(when or "17 3 * * *")
             if just_print:
                 click.echo(line)
             else:
-                setting.install_cron(line, setting.SYNC)
+                installing.install_cron(line, installing.SYNC)
                 click.echo(f"installed in crontab: {line}")
             return
-        units = setting.sync_systemd(cfg, when or "*-*-* 03:00", unitdir)
+        units = installing.sync_systemd(cfg, when or "*-*-* 03:00", unitdir)
         if just_print:
             for unit in units:
                 click.echo(f"### {unit.path}\n{unit.text}")
             return
-        for path in setting.write(units, force=force):
+        for path in installing.write(units, force=force):
             click.echo(f"wrote {path}")
         click.echo("enable with: systemctl --user daemon-reload && systemctl --user enable --now myweb-sync.timer")
     except ERRORS as err:
@@ -658,13 +822,13 @@ def _setup_sync(method, when, just_print, force, unitdir, cfg: Config) -> None:
 @cli.command(no_args_is_help=True)
 @click.argument("method", type=click.Choice(["systemd", "cron", "git"]))
 @click.option("-T", "--target", "target_name", default="local", show_default=True)
-@click.option("--sync", "for_sync", is_flag=True, help="Set up the sync with peers, instead of a deploy, by systemd or cron.")
+@click.option("--sync", "for_sync", is_flag=True, help="Install the sync with peers, instead of a deploy, by systemd or cron.")
 @click.option("-w", "--when", help="systemd OnCalendar or cron schedule.  Default hourly, nightly for --sync.")
 @click.option("-p", "--print", "just_print", is_flag=True, help="Print what would be installed.")
 @click.option("-f", "--force", is_flag=True, help="Overwrite files not made by myweb.")
 @click.option("--unitdir", type=click.Path(file_okay=False, path_type=Path), default=Path("~/.config/systemd/user").expanduser(), show_default=True)
 @pass_config
-def setup(cfg: Config, method, target_name, for_sync, when, just_print, force, unitdir):
+def install(cfg: Config, method, target_name, for_sync, when, just_print, force, unitdir):
     """Arrange for "myweb deploy TARGET" to run by systemd, cron or git hook.
 
     systemd: a user service, a timer and a path unit that fires when the
@@ -675,27 +839,27 @@ def setup(cfg: Config, method, target_name, for_sync, when, just_print, force, u
     systemd timer or in the crontab.
     """
     if for_sync:
-        _setup_sync(method, when, just_print, force, unitdir, cfg)
+        _install_sync(method, when, just_print, force, unitdir, cfg)
         return
     try:
         cfg.target(target_name)
         if method == "cron":
-            line = setting.cron_line(target_name, when or "@hourly")
+            line = installing.cron_line(target_name, when or "@hourly")
             if just_print:
                 click.echo(line)
             else:
-                setting.install_cron(line, target_name)
+                installing.install_cron(line, target_name)
                 click.echo(f"installed in crontab: {line}")
             return
         if method == "systemd":
-            units = setting.systemd(cfg, target_name, when or "hourly", unitdir)
+            units = installing.systemd(cfg, target_name, when or "hourly", unitdir)
         else:
-            units = setting.git_hooks(cfg, target_name)
+            units = installing.git_hooks(cfg, target_name)
         if just_print:
             for unit in units:
                 click.echo(f"### {unit.path}\n{unit.text}")
             return
-        for path in setting.write(units, force=force):
+        for path in installing.write(units, force=force):
             click.echo(f"wrote {path}")
         if method == "systemd":
             name = f"myweb-deploy-{target_name}"
@@ -708,244 +872,156 @@ def setup(cfg: Config, method, target_name, for_sync, when, just_print, force, u
 
 
 @cli.group(no_args_is_help=True)
-def talks():
-    """Work on talks of the talks dataset, and migrate them from the old tree.
+def migrate():
+    """Migrate items from old trees of files into the taxa.
 
-    Start a talk with "myweb new talk", edit it with "myweb edit".  Here,
-    "refresh" updates its talk.json from its PDF (and --publish puts it on
-    the site), "describe" sets its summary and such, "pull" brings in
-    changes made to a migrated talk in the old tree.
+    An old tree is only read.  "scan" finds candidates in it, eg talks, and
+    writes a digest of each needing a review.  A review, reviews/<id>.json
+    beside the digests, is written by reading the digest ("fields" says
+    what it holds).  "run" copies the reviewed candidates to their taxon with
+    their metadata, "resolve" decides on those with problems.  Every command
+    but "fields" and "todo" rewrites the taxon's report, MIGRATION.org.
+    "myweb pull" brings in later changes to a migrated item.
 
-    "scan" finds talk candidates and writes a digest of each needing a
-    review.  A review, migration/reviews/<id>.json, is written by reading
-    the digest (fields: "myweb talks fields").  "migrate" copies reviewed
-    talks to <domain>/<YYYY>/<MM>/<DD>/<slug>/ with a talk.json.  Every
-    command rewrites MIGRATION.org.  The old tree is only read.
+    Each works on the taxa given by -t, else on every one with an old tree:
+    its migrate_from in the configuration, or where it was scanned before.
+    The state is in migration/ of the talks dataset and in
+    migration/<taxon>/ of the site for the others.
     """
 
 
-def _talks_state(cfg: Config) -> talking.State:
-    if not cfg.talks_dest.is_dir():
-        raise ConfigError(f"no talks dataset at {cfg.talks_dest}")
-    return talking.State(cfg.talks_dest)
+taxa_option = click.option("-t", "--taxon", "taxa", multiple=True,
+                           help="The taxon migrated to, singular or plural; may repeat.  Default all with an old tree.")
+migrate_commit_option = click.option("--commit", is_flag=True, help="Then commit the items and the state.")
 
 
-def _talks_load(state: talking.State) -> dict:
-    """The inventory with new reviews stamped and the owner's guidance
-    taken from MIGRATION.org before anything rewrites it."""
-    inv = state.load()
-    talking.stamp_reviews(state, inv)
-    if talking.harvest(state, inv):
-        state.save(inv)
-    return inv
+def _states(cfg: Config, taxa) -> list[migration.State]:
+    """The states of migrating to TAXA, as given, else to all with an old tree."""
+    sts = importers.states(cfg, [itemediting.canonical(cfg, t) for t in taxa], itemediting.taxa(cfg))
+    if not sts:
+        raise ConfigError("no taxon has an old tree; give -t TAXON")
+    return sts
 
 
-def _talks_report(state: talking.State, inv: dict) -> None:
-    talking.write_report(state, inv)
-
-
-@talks.command("refresh", no_args_is_help=True)
-@click.argument("talk")
-@click.option("-p", "--publish", is_flag=True, help="Also clear its draft flag, so builds include it.")
-@click.option("--save", is_flag=True, help="datalad save the talks dataset afterwards.")
-@pass_config
-def talks_refresh(cfg: Config, talk, publish, save):
-    """Update TALK's talk.json from its org title and its (rebuilt) PDF."""
-    try:
-        path = talkworking.find(cfg.talks_dest, talk)
-        data, warnings = talkworking.refresh(path, publish)
-        for line in warnings:
-            click.echo(f"warning: {line}", err=True)
-        state = "draft" if data.get("draft") else "published"
-        click.echo(f"{path.relative_to(cfg.talks_dest)}: {data['title']}, {data.get('pages', 0)} pages, {state}")
-        if save:
-            vcs.save(cfg.talks_dest, f"talks: {path.relative_to(cfg.talks_dest)}")
-    except ERRORS as err:
-        fail(err)
-
-
-@talks.command("describe", no_args_is_help=True)
-@click.argument("talk")
-@click.option("-s", "--summary", help='A few sentences for listings and search; "-" reads them from stdin.')
-@click.option("--title")
-@click.option("--subtitle")
-@click.option("-k", "--keyword", "keywords", multiple=True, help="A keyword, may repeat; replaces them all.")
-@click.option("--venue", help="Where it was given.")
-@click.option("--url", "event_url", help="The event's web page.")
-@click.option("-e", "--edit", "use_editor", is_flag=True, help="Edit all of them as text in your editor.")
-@click.option("--save", is_flag=True, help="datalad save the talks dataset afterwards.")
-@pass_config
-def talks_describe(cfg: Config, talk, summary, title, subtitle, keywords, venue, event_url, use_editor, save):
-    """Set TALK's summary, title, keywords, venue or event URL.
-
-    With -e, edit them all, set or not, as text in your editor ("editor" of
-    the config, else $EDITOR, else $VISUAL).  For a migrated talk they also
-    go in its review, so migrating it again (or "pull") keeps them.
-    """
-    if summary == "-":
-        summary = sys.stdin.read().strip()
-    fields = dict(summary=summary, title=title, subtitle=subtitle, venue=venue, event_url=event_url,
-                  keywords=list(keywords) if keywords else None)
-    given = any(v is not None for v in fields.values())
-    if use_editor and given:
-        fail(ConfigError("give -e or field options, not both"))
-    if not (use_editor or given):
-        fail(ConfigError("give -e or at least one of --summary, --title, --subtitle, --keyword, --venue, --url"))
-    try:
-        path = talkworking.find(cfg.talks_dest, talk)
-        if use_editor:
-            text = talkworking.description_text(path, cfg.talks_dest)
-            while True:
-                out = editing.edit_text(cfg, text)
-                if out is None:
-                    click.echo("unchanged")
-                    return
-                try:
-                    fields = talkworking.changes(path, talkworking.parse_description(out))
-                    break
-                except talkworking.TalkWorkError as err:
-                    click.echo(f"myweb: {err}", err=True)
-                    if not click.confirm("edit again?", default=True):
-                        sys.exit(1)
-                    text = out
-            if not fields:
-                click.echo("unchanged")
-                return
-            click.echo("setting " + ", ".join(sorted(fields)))
-        for where in talkworking.describe(cfg.talks_dest, path, **fields):
-            click.echo(f"wrote {where}")
-        if save:
-            vcs.save(cfg.talks_dest, f"talks: describe {path.relative_to(cfg.talks_dest)}")
-    except ERRORS as err:
-        fail(err)
-
-
-@talks.command("pull", no_args_is_help=True)
-@click.argument("talk")
+@migrate.command("scan")
+@taxa_option
 @click.option("-f", "--from", "src", type=click.Path(exists=True, file_okay=False, path_type=Path),
-              help="Where the talk is now in the old tree, if it moved.")
-@click.option("--save", is_flag=True, help="datalad save the talks dataset afterwards.")
+              help="The old tree, remembered for the other commands.  Default the taxon's migrate_from.")
 @pass_config
-def talks_pull(cfg: Config, talk, src, save):
-    """Bring in changes made to migrated TALK in the old talks tree."""
+def migrate_scan(cfg: Config, taxa, src):
+    """Find new and changed candidates, write digests of those needing review."""
+    if src and len(taxa) != 1:
+        fail(click.UsageError("--from needs one -t TAXON"))
     try:
-        state = _talks_state(cfg)
-        _talks_load(state)
-        path = talkworking.find(cfg.talks_dest, talk)
-        cid, place = talkworking.pull(state, cfg.talks_source, path, src)
-        _talks_report(state, state.load())
-        click.echo(f"pulled {cid} -> {place}")
-        if save:
-            vcs.save(cfg.talks_dest, f"talks: pull {cid} into {place}")
+        for st in _states(cfg, taxa):
+            root = importers.old_tree(cfg, st, src)
+            migration.open_inventory(st)
+            inv, new, changed = migration.update(st, root)
+            todo = migration.needs_review(st, inv)
+            migration.write_digests(st, root, inv, todo)
+            migration.write_report(st, inv)
+            click.echo(f"{st.kind.taxon}: {len(inv['items'])} candidates, {len(new)} new, {len(changed)} changed, "
+                       f"{len(todo)} need review (digests in {st.dir / 'digests'})")
     except ERRORS as err:
         fail(err)
 
 
-@talks.command("scan")
-@pass_config
-def talks_scan(cfg: Config):
-    """Find new and changed talks, write digests of those needing review."""
-    try:
-        state = _talks_state(cfg)
-        _talks_load(state)
-        inv, new, changed = talking.update(state, cfg.talks_source)
-        talking.stamp_reviews(state, inv)
-        todo = talking.needs_review(state, inv)
-        talking.write_digests(state, cfg.talks_source, inv, todo)
-        _talks_report(state, inv)
-    except ERRORS as err:
-        fail(err)
-    click.echo(f"{len(inv['talks'])} candidates, {len(new)} new, {len(changed)} changed, "
-               f"{len(todo)} need review (digests in {state.dir / 'digests'})")
-
-
-@talks.command("todo")
+@migrate.command("todo")
+@taxa_option
 @click.option("-p", "--paths", is_flag=True, help="Print digest paths instead of ids.")
 @pass_config
-def talks_todo(cfg: Config, paths):
-    """List talks needing a review."""
+def migrate_todo(cfg: Config, taxa, paths):
+    """List candidates needing a review."""
     try:
-        state = _talks_state(cfg)
-        inv = _talks_load(state)
-        for cid in talking.needs_review(state, inv):
-            click.echo(state.digest_path(cid) if paths else cid)
+        for st in _states(cfg, taxa):
+            for cid in migration.needs_review(st, migration.open_inventory(st)):
+                click.echo(st.digest_path(cid) if paths else cid)
     except ERRORS as err:
         fail(err)
 
 
-@talks.command("fields")
-def talks_fields():
-    """Describe the fields of a review."""
-    click.echo(json.dumps(talking.REVIEW_FIELDS, indent=1))
-
-
-@talks.command("migrate")
-@click.argument("ids", nargs=-1)
-@click.option("--redo", is_flag=True, help="Migrate again talks already migrated.")
-@click.option("-n", "--dry-run", is_flag=True)
-@click.option("--save", is_flag=True, help="datalad save the talks dataset afterwards.")
+@migrate.command("fields", no_args_is_help=True)
+@click.option("-t", "--taxon", required=True, help="The taxon migrated to, singular or plural.")
 @pass_config
-def talks_migrate(cfg: Config, ids, redo, dry_run, save):
-    """Copy reviewed talks (IDS, default all) to the talks dataset."""
+def migrate_fields(cfg: Config, taxon):
+    """Describe the fields of a review."""
     try:
-        state = _talks_state(cfg)
-        inv = _talks_load(state)
-        done = talking.migrate(state, cfg.talks_source, inv, list(ids) or None, redo=redo, dry_run=dry_run)
-        _talks_report(state, inv)
-        counts: dict[str, int] = {}
-        for cid, status, dest in done:
-            counts[status] = counts.get(status, 0) + 1
-            if status in ("migrated", "would migrate") and dest and (ids or redo or dry_run):
-                click.echo(f"{status} {cid} -> {dest}")
-        click.echo(", ".join(f"{n} {s}" for s, n in sorted(counts.items())))
-        if save and not dry_run:
-            vcs.save(state.dest, "talks: migrate from " + str(cfg.talks_source).replace(str(Path.home()), "~"))
+        kind = importers.kind_of(cfg, itemediting.canonical(cfg, taxon))
+    except ERRORS as err:
+        fail(err)
+    click.echo(json.dumps(kind.review_fields, indent=1))
+
+
+@migrate.command("run")
+@click.argument("ids", nargs=-1)
+@taxa_option
+@click.option("--redo", is_flag=True, help="Migrate again those already migrated.")
+@click.option("-n", "--dry-run", is_flag=True, help="Only say what would be migrated.")
+@migrate_commit_option
+@pass_config
+def migrate_run(cfg: Config, ids, taxa, redo, dry_run, commit):
+    """Copy reviewed candidates (IDS, default all) to their taxon."""
+    try:
+        for st, mine in importers.split_ids(_states(cfg, taxa), list(ids)):
+            root = importers.old_tree(cfg, st)
+            inv = migration.open_inventory(st)
+            done = migration.migrate(st, root, inv, mine or None, redo=redo, dry_run=dry_run)
+            if not dry_run:
+                migration.write_report(st, inv)
+            counts: dict[str, int] = {}
+            for cid, status, dest in done:
+                counts[status] = counts.get(status, 0) + 1
+                if status in ("migrated", "would migrate") and dest and (ids or redo or dry_run):
+                    click.echo(f"{status} {cid} -> {st.kind.taxon}/{dest}")
+            click.echo(f"{st.kind.taxon}: " + (", ".join(f"{n} {s}" for s, n in sorted(counts.items())) or "nothing"))
+            if commit and not dry_run:
+                migration.commit(st, f"{st.kind.taxon}: migrate from " + str(root).replace(str(Path.home()), "~"))
     except ERRORS as err:
         fail(err)
 
 
-@talks.command("resolve", no_args_is_help=True)
+@migrate.command("resolve", no_args_is_help=True)
 @click.argument("ids", nargs=-1, required=True)
+@taxa_option
 @click.option("-a", "--accept", "action", flag_value="accept", help="Migrate despite the problems.")
 @click.option("-r", "--reject", "action", flag_value="reject", help="Never migrate.")
-@click.option("--material", "action", flag_value="material", help="Not a talk, but copy it with the talks beside it.")
-@click.option("--clear", "action", flag_value="clear", help="Forget an earlier accept or reject.")
+@click.option("--material", "action", flag_value="material", help="Not an item, but copy it with those beside it.")
+@click.option("--clear", "action", flag_value="clear", help="Forget an earlier decision.")
 @click.option("-m", "--note", default="", help="Why, kept in the review.")
-@click.option("-d", "--date", "date_", default="", help="Date to use, YYYY-MM-DD.")
-@click.option("-t", "--topic", default="", help="Topic directory name to use.")
-@click.option("--remove", is_flag=True, help="With --reject or --material, remove a talk already migrated.")
+@click.option("--date", "date_", default="", help="Date to use, YYYY-MM-DD.")
+@click.option("--slug", default="", help="The item's directory name to use.")
+@click.option("--remove", is_flag=True, help="With --reject or --material, remove an item already migrated.")
 @click.option("--access", "realm", default="", help="Protect it in this access realm.")
-@click.option("--migrate/--no-migrate", default=True, show_default=True, help="Migrate what this makes ready.")
+@click.option("--run/--no-run", default=True, show_default=True, help="Migrate what this makes ready.")
 @pass_config
-def talks_resolve(cfg: Config, ids, action, note, date_, topic, remove, realm, migrate):
-    """Decide on talks listed in MIGRATION.org: IDS are their ~id~s."""
-    if not action and not (date_ or topic or realm):
-        fail(ConfigError("give --accept, --reject, --material, --clear, --date, --topic or --access"))
+def migrate_resolve(cfg: Config, ids, taxa, action, note, date_, slug, remove, realm, run):
+    """Decide on candidates listed in MIGRATION.org: IDS are their ~id~s."""
+    if not action and not (date_ or slug or realm):
+        fail(ConfigError("give --accept, --reject, --material, --clear, --date, --slug or --access"))
     try:
-        state = _talks_state(cfg)
-        inv = _talks_load(state)
-        for cid in ids:
-            talking.resolve(state, inv, cid, action, note=note, date_=date_, topic=topic, remove=remove, realm=realm)
-        if migrate:
-            for cid, status, dest in talking.migrate(state, cfg.talks_source, inv, list(ids)):
-                click.echo(f"{cid}: {status}" + (f" -> {dest}" if dest else ""))
-        state.save(inv)
-        _talks_report(state, inv)
+        for st, mine in importers.split_ids(_states(cfg, taxa), list(ids)):
+            inv = migration.open_inventory(st)
+            for cid in mine:
+                migration.resolve(st, inv, cid, action, note=note, date_=date_, topic=slug, remove=remove, realm=realm)
+            st.save(inv)
+            if run:
+                for cid, status, dest in migration.migrate(st, importers.old_tree(cfg, st), inv, mine):
+                    click.echo(f"{cid}: {status}" + (f" -> {st.kind.taxon}/{dest}" if dest else ""))
+            migration.write_report(st, inv)
     except ERRORS as err:
         fail(err)
 
 
-@talks.command("report")
+@migrate.command("report")
+@taxa_option
 @pass_config
-def talks_report(cfg: Config):
+def migrate_report(cfg: Config, taxa):
     """Rewrite MIGRATION.org."""
     try:
-        state = _talks_state(cfg)
-        inv = _talks_load(state)
-        _talks_report(state, inv)
+        for st in _states(cfg, taxa):
+            click.echo(migration.write_report(st, migration.open_inventory(st)))
     except ERRORS as err:
         fail(err)
-    click.echo(state.dest / "MIGRATION.org")
 
 
 def main() -> None:

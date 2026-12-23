@@ -11,13 +11,13 @@ design.
   myweb.toml              taxa and targets, travels with the dataset
   config/_default/        hugo config common to all targets
   config/<environment>/   per target hugo config (baseURL, ...)
-  archetypes/<taxon>.org  templates for "myweb new" ($title, $date, $slug, $summary, ...)
+  archetypes/<taxon>.org  templates for "myweb create" ($title, $date, $slug, $summary, ...)
   themes/plain/           the theme, plain HTML, no JavaScript
   content/<taxon>/<slug>/ one item, a Hugo leaf bundle:
       <slug>.org            source, for taxa rendered by ox-hugo
       index.md              exported by ox-hugo, committed
       index.org             source, for taxa rendered by hugo (notes)
-      version.txt           version stamp, see "myweb version"
+      version.txt           version stamp, see "Version stamps"
       *.svg, *.png, ...     resources, linked relatively
 #+end_example
 
@@ -88,33 +88,60 @@ out of lists, RSS and the sitemap.
 
 Without JavaScript the search page offers the section indices instead.
 
-* Talks migration
+* Migrating from old trees
 
-~myweb talks~ migrates the old ~~/sync/talks~ (only ever read) into the
-~~/keep/talks~ dataset as ~<group>/<YYYY>/<MM>/<DD>/<topic>/~ with a
-~talk.json~ per talk.  Set ~[talks] source~ and ~dest~ to change them.
+~myweb migrate~ copies items from old trees of files, only ever read, into
+the taxa.  Each command works on the taxa given by ~-t TAXON~, else on every
+one with an old tree: its ~migrate_from~ in the configuration (for talks also
+~[talks] source~, default ~~/sync/talks~), or where ~scan --from DIR~ last
+looked.
+
+#+begin_src toml
+[talks]
+source = "~/sync/talks"          # the old tree
+dest = "~/keep/talks"            # the talks dataset
+[docs]
+migrate_from = "~/old/papers"    # likewise [artifacts], [taxon.posts], ...
+#+end_src
 
 #+begin_example
-myweb talks scan        # find new/changed talks, write digests of those needing review
-myweb talks todo -p     # digests still needing a review
-myweb talks fields      # what a review holds
-myweb talks migrate [--redo] [-n] [--save]
-myweb talks report      # rewrite MIGRATION.org
+myweb migrate scan [-t TAXON [--from DIR]]  # find new/changed candidates, write digests of those needing review
+myweb migrate todo -p              # digests still needing a review
+myweb migrate fields -t TAXON      # what a review holds
+myweb migrate run [ID]... [--redo] [-n] [--commit]   # copy the reviewed ones
+myweb migrate resolve ID... --accept [-m why] [--date YYYY-MM-DD] [--slug S] [--access REALM]
+myweb migrate resolve ID... --reject [-m why]
+myweb migrate report               # rewrite MIGRATION.org
+myweb pull ITEM [--from PATH] [--commit]   # later changes to one, see "Pulling"
 #+end_example
 
-A candidate is a slide source (org or LaTeX beamer, LibreOffice,
-PowerPoint) or a slide-like PDF (5+ landscape pages not from a plotting
-tool).  Its date comes from the path or file name, then ~#+date~ /
-~\date{}~, then the PDF's CreationDate, then the file's mtime (birth times
-are those of a later copy).  A partial path date (no day) is completed by
-the first fallback agreeing with it.  Duplicates (same PDF, or same group,
-date and name) are migrated once, preferring the date tree.
+What is a candidate, and where it goes, depends on the taxon:
 
-A review (~migration/reviews/<id>.json~), written by reading the
-candidate's digest (by a person or an LLM), says if it is a talk and gives
-title, venue, summary and problems.  Problems block migration and are
-listed in ~MIGRATION.org~ for a person to decide.  A changed source makes
-its review stale.  State is ~migration/inventory.json~.
+- talks :: a slide source (org or LaTeX beamer, LibreOffice, PowerPoint) or
+  a slide-like PDF (5+ landscape pages not from a plotting tool), with the
+  files beside it, to ~<group>/<YYYY>/<MM>/<DD>/<topic>/~ with a ~talk.json~
+- docs :: a PDF or other document, only that file as all of a doc's
+  directory is served, to ~[<group>/]<slug>/~ with a ~doc.toml~
+- artifacts :: a directory with an ~index.html~, whole, or a lone HTML file
+  with the local files it links, to ~[<group>/]<slug>/~ with an
+  ~artifact.toml~
+- org taxa :: an org file that is not slides, with the local files it links,
+  to ~<slug>/~.  It gets the keywords of the archetype it lacks, so starts
+  as a draft.
+
+The group is the top directory in the old tree.  The date comes from the
+path or file name, then ~#+date~ / ~\date{}~, then the PDF's CreationDate,
+then the file's mtime (birth times are those of a later copy).  A partial
+path date (no day) is completed by the first fallback agreeing with it.
+Duplicates (the same PDF; for talks also the same group, date and name) are
+migrated once.  An item that is already there is never overwritten.
+
+A review (~reviews/<id>.json~), written by reading the candidate's digest
+(by a person or an LLM), says if it is one and gives title, summary, problems
+and such.  Problems block migration and are listed in ~MIGRATION.org~ for a
+person to decide with ~resolve~, which also stands in for a review.  A changed
+source makes its review stale.  This state is in ~migration/~ of the talks
+dataset and, for the other taxa, in ~<site>/migration/<taxon>/~.
 
 * Talks on the web
 
@@ -132,7 +159,7 @@ so a newly migrated talk appears on the next ~myweb deploy~.
 Access: a talk's ~audience~, ~visibility~ and ~access~ come from its
 ~talk.json~, else ~[talks]~ in ~myweb.toml~ (per group in
 ~[talks.group.<name>]~), and are handled as for articles.  ~migrate
---redo~ keeps them.
+run --redo~ keeps them.
 
 Working on talks in the dataset (TALK is ~domain/YYYY/MM/DD/slug~, its slug
 alone if unique, or a path).  The /domain/ is what ~talk.json~, the ~groups~
@@ -140,24 +167,15 @@ taxonomy and ~[talks.group.<name>]~ call the talk's group, and the /slug/ its
 topic:
 
 #+begin_example
-myweb new talk "Title" -D <domain> [--slug S] [--date YYYY-MM-DD] [-t KW]...  # org-beamer + draft talk.json
-myweb edit TALK -w source                       # its org source; default -w metadata, its talk.json
-myweb talks refresh TALK [--publish] [--save]   # talk.json from org title and PDF
-myweb talks describe TALK -e | [-s SUMMARY|-] [--title T] [-k KW]... [--venue V] [--save]
-myweb talks pull TALK [--from DIR] [--save]     # changes made in the old tree since
+myweb create talk "Title" -D <domain> [--slug S] [--date YYYY-MM-DD] [-t KW]...  # org-beamer + draft talk.json
+myweb edit TALK -w source              # its org source; default its metadata, talk.json
+myweb refresh TALK [--commit]          # talk.json from org title and PDF
+myweb edit TALK --summary S --venue V  # set attributes, see "Editing"
+myweb publish TALK [--no-deploy]       # refresh, no longer a draft, commit, deploy
+myweb pull TALK [--from DIR]           # changes made in the old tree since
 #+end_example
 
-~pull~ migrates the talk again from the old tree, from ~DIR~ if it moved
-there, keeping its review and talk.json settings; a new group moves it.
 ~[talks] setupfile~ names the ~#+setupfile~ of new talks.
-
-Resolving ~MIGRATION.org~:
-
-#+begin_example
-myweb talks resolve <id> --accept [-m why] [-d YYYY-MM-DD] [-t topic]
-myweb talks resolve <id> --reject [-m why]
-myweb deploy local
-#+end_example
 
 * Artifacts
 
@@ -215,6 +233,7 @@ myweb edit field-study -w index.html        # a file of an artifact
 myweb edit geometry -t talks -w source      # a talk's org source
 myweb edit geometry -D dune -w '*.png'      # files of the item geometry in domain dune
 myweb edit gdml -t talk                     # select from the talks with gdml in their path
+myweb edit geometry -t talks --venue CM -k gdml -k phlex --commit   # set attributes, no editor
 #+end_example
 
 ~myweb edit ITEM~ finds ITEM among every taxon of the site and the talks,
@@ -235,8 +254,8 @@ talk, artifact or doc its ~talk.json~, ~artifact.toml~ or ~doc.toml~ shown as
 TOML with every attribute, blank where unset, in your editor (the one of
 "Adding an artifact or a doc").  It is checked on saving, and a mistake
 reopens the editor with the problem noted.  Deleting an attribute removes
-it, a blank one the file lacked is not added, and what ~talks describe~
-sets is set in the talk's review too.  An org bundle keeps its metadata in the
+it, a blank one the file lacked is not added, and what a review of a migrated
+talk holds is set there too, so that migrating it again keeps it.  An org bundle keeps its metadata in the
 keywords of its source, so that is what its ~metadata~ is: it is previewed by a
 ~hugo server~ with drafts, and exported after.
 
@@ -244,11 +263,53 @@ keywords of its source, so that is what its ~metadata~ is: it is previewed by a
 artifact's entry or a doc's file.  Any other WHAT is a path or glob relative to the item's directory (its
 bundle, talk, artifact or doc directory) and every file it matches is opened.
 
+Options for attributes set them without an editor, whatever the kind of item:
+~--title~, ~--date~, ~--author~, ~-k/--tag~, ~--summary~ (~-~ reads stdin),
+~--audience~, ~--visibility~, ~--access~, ~--draft/--no-draft~ and of a talk
+~--subtitle~, ~--venue~ and ~--url~.  One an item can not have is refused.  A
+blank value clears one, and tags or authors given replace them all.  The
+summary of an org item is its text up to the ~#+hugo: more~ (or, in notes,
+~# more~) line, which is added if there is none.
+
+* Listing
+
+#+begin_example
+myweb list                            # the taxa: items, drafts, newest, directory
+myweb list -a                         # every item
+myweb list -t post -s date -r         # posts, newest first
+myweb list geom '*gdml*'              # items matching either pattern, as for "myweb edit"
+myweb list -t talk -D dune --since 2026-01-01 -k phlex
+myweb list -a -g tag                  # under headings by tag; or taxon, domain, year, audience, visibility
+myweb list -t doc -c +tags,path       # more columns; without the + only those
+myweb list -t talk -f org             # an org list of links; or names, paths, json
+myweb list --version                  # versions and stamps, see "Version stamps"
+#+end_example
+
+* Refreshing, publishing and pulling
+
+These work on an item of any taxon, named as for ~myweb edit~ but not by
+pattern, with ~-t~ and ~-D~ to narrow the search.
+
+~myweb refresh~ brings what is derived from an item's files up to date:
+an org item's exported markdown, a talk's title, pages and file list, the
+title of an artifact or doc that has none.  ~-a~ does all that are out of
+date, ~-n~ only says what would change.
+
+~myweb publish~ makes an item no longer a draft, commits it and deploys
+the ~publish_targets~ (or ~-T~).  A talk is refreshed and must have its PDF,
+an artifact or a doc its file.
+
+~myweb pull~ brings in changes made where an item came from.  A migrated one
+is migrated again from its old tree, from ~--from PATH~ if it moved there,
+keeping its review and attributes; a new group moves it.  An artifact or doc
+made by ~myweb create~ gets its file copied again, from the ~origin~ in its
+TOML or ~--from~, which is then remembered.
+
 * Adding an artifact or a doc
 
 #+begin_example
-myweb new artifact some-new-artifact.html [--title T] [--summary S] [-t TAG]... [-D DOMAIN]
-myweb new doc paper.pdf [--title T] [--author A]... [--date YYYY-MM-DD] [--summary S] [-t TAG]...
+myweb create artifact some-new-artifact.html [--title T] [--summary S] [-t TAG]... [-D DOMAIN]
+myweb create doc paper.pdf [--title T] [--author A]... [--date YYYY-MM-DD] [--summary S] [-t TAG]...
 #+end_example
 
 copies the file into ~artifacts/<slug>/~ or ~docs/<slug>/~ (the slug is
@@ -307,7 +368,7 @@ myweb sync haiku:keep      # one-off, by URL
 myweb sync -d talks --pull # only take in talks
 myweb sync -n              # only say what would happen
 myweb sync --clone hokum:keep     # on a host without ~/keep
-myweb setup systemd --sync        # nightly, then: systemctl --user enable --now myweb-sync.timer
+myweb install systemd --sync      # nightly, then: systemctl --user enable --now myweb-sync.timer
 #+end_example
 
 For each peer and dataset, the subdatasets first and the top last, it:
@@ -412,23 +473,26 @@ rsync = "hierocles:public_html/"
 * Commands
 
 #+begin_example
-myweb new post "A Title" -t tag -d 2026-12-31    # draft, TODO in org-agenda, opened in the editor
-myweb new post "A Title" --summary "What it is about."
-myweb new note "TIL" -m "One-liner note." --no-edit
-myweb new talk "Title" -D <domain>               # org-beamer source and draft talk.json
-myweb new artifact|doc <file>  # add a file, see "Adding an artifact or a doc"
+myweb create post "A Title" -t tag -d 2026-12-31    # draft, TODO in org-agenda, opened in the editor
+myweb create post "A Title" --summary "What it is about."
+myweb create note "TIL" -m "One-liner note." --no-edit
+myweb create talk "Title" -D <domain>               # org-beamer source and draft talk.json
+myweb create artifact|doc <file>  # add a file, see "Adding an artifact or a doc"
 myweb edit <item> [-t taxon] [-D domain] [-w metadata|source|path|glob]  # see "Editing"
+myweb edit <item> --summary S ...  # set attributes
+myweb list [<pattern>]... [-t taxon] ...  # see "Listing"
 myweb status [-a|-u] [-x TAXON]  # drafts of every taxon, talks too: flags, deadline, TODO, words, ...
 myweb commit <item>... | -a [-m MSG] [-n]  # commit the items' uncommitted files, or everything
-myweb export [<item>]   # ox-hugo export of stale items
+myweb refresh <item>...|-a [-n]  # ox-hugo export, talk.json from the PDF, ...
+myweb pull <item> [--from path]  # changes made where it came from
 myweb ids <item>|-a [-n] [--commit]  # slug CUSTOM_ID for every headline
 myweb check <item>      # export, build to a check stage, link check; .check.txt
-myweb publish <item>    # undraft, export, save, stamp, tag, build, deploy
+myweb publish <item>    # undraft, refresh, commit, stamp, tag, build, deploy
 myweb build [target]    # build to stage, .htaccess, search, verify
 myweb deploy <target>...|-a  # build, then to dest, rsync and/or git push
-myweb version [-u]      # show/update version.txt stamps
+myweb migrate scan|todo|fields|run|resolve|report  # see "Migrating from old trees"
 myweb search ...        # passes to the configured search (orgface search)
-myweb setup systemd|cron|git [-T target] [--print]
+myweb install systemd|cron|git [-T target] [--print]
 myweb sync [peer|url]... [-d dataset] [--pull|--push] [-n]  # see "Syncing"
 #+end_example
 
@@ -438,7 +502,9 @@ A ~version.txt~ holds ~git describe~ of the last commit that touched what it
 covers, plus the commit hash.  All ~version.txt~ files are excluded from what
 any stamp covers, so committing stamps does not change them: a stamp changes
 iff its content does.  ~publish~ commits content, then stamps, then commits
-the stamps.
+the stamps.  Org items and the site have stamps.  ~myweb list --version~ shows
+the version of any item and if its stamp is out of date, and with ~--stamp~
+writes those that are.
 
 * Configuration
 
@@ -456,13 +522,13 @@ that is a local ~dest~ there but an ~rsync~ elsewhere.  ~myweb sync~ never
 syncs with the peer named as the host (or by ~[sync] self~), so the shared
 file can list every host as a peer.
 
-~myweb new~, ~myweb edit~ and ~talks describe -e~ run ~editor~ of the
+~myweb create~ and ~myweb edit~ run ~editor~ of the
 config, else ~$EDITOR~, else ~$VISUAL~, and wait for it; ~edit~ then exports
 the item.  An editor that is ~emacsclient~ instead gets the item in the
 running Emacs, re-exported on each save (below).
 
 Load ~src/myweb/myweb.el~ in Emacs so interactive ox-hugo exports (eg
-~org-hugo-auto-export-mode~) keep bundle links relative, as ~myweb export~
+~org-hugo-auto-export-mode~) keep bundle links relative, as ~myweb refresh~
 does.  ~myweb edit~ loads it for you, in the Emacs that ~[emacs] client~
 reaches (a command; name a daemon's socket in full, eg ~["emacsclient",
 "-s", "/tmp/emacs1001/sticky"]~), appending ~load_path~ so that Emacs

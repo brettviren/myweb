@@ -1,5 +1,7 @@
 from datetime import date
 
+import pytest
+
 from myweb import orgmeta
 
 TEXT = """\
@@ -75,3 +77,17 @@ def test_close_todos():
     assert "* DONE Write it" in text
     assert "CLOSED: [2026-02-01 Sun] DEADLINE: <2026-02-03 Tue>" in text
     assert orgmeta.parse(text).deadline is None
+
+
+@pytest.mark.parametrize("render, more", [("ox-hugo", "#+hugo: more"), ("hugo", "# more")])
+def test_summary(render, more):
+    text = "#+title: T\n# a comment\n#+date: 2026-01-02\n\n#+caption: Not of the file\n[[file:a.png]]\n\n* Head\n"
+    assert orgmeta.summary(text) == ""
+    made = orgmeta.set_summary(text, "Short.", render)
+    assert made == ("#+title: T\n# a comment\n#+date: 2026-01-02\n\nShort.\n\n" + more +
+                    "\n\n#+caption: Not of the file\n[[file:a.png]]\n\n* Head\n")
+    assert orgmeta.summary(made) == "Short."
+    assert orgmeta.summary(orgmeta.set_summary(made, "Other.", render)) == "Other."
+    assert orgmeta.set_summary(made, "Short.", render) == made
+    assert orgmeta.summary(orgmeta.set_summary(made, "", render)) == ""
+    assert orgmeta.set_summary("", "S.", render) == f"S.\n\n{more}\n"

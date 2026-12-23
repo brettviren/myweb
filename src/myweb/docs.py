@@ -149,6 +149,7 @@ KIND = fileitems.Kind(
         fileitems.SUMMARY,
         fileitems.TAGS,
         fileitems.Field("file", "str", "the document, linked from its page", derived=True),
+        fileitems.ORIGIN,
         *fileitems.access_fields(),
     ),
     root,
