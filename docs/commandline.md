@@ -6,6 +6,9 @@ Read this before adding or changing an option in `src/myweb/cli.py`.
 
 - **A letter has one meaning in every command**, and a long option has the same
   letter (or none) wherever it appears. `tests/test_cli.py` enforces both.
+  The one exception is `completions`, whose options (`-s/--shell`,
+  `-o/--output`, `-i/--install`, `-f/--force`) are the same in all of my
+  programs instead.
 - **Same meaning, same name.** Reuse a long name from below rather than invent a
   synonym (`--message`, not `--note`; `--commit`, not `--save`).
 - **Letters are for common options.** Give a new option only a long name unless

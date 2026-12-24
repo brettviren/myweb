@@ -497,6 +497,17 @@ myweb install systemd|cron|git [--target target] [-n]
 myweb sync [peer|url]... [--dataset dataset] [--pull|--push] [-n]  # see "Syncing"
 #+end_example
 
+* Shell completion
+
+#+begin_src sh
+myweb completions -i             # install for the current shell (bash, fish)
+myweb completions -s zsh -o ~/.zfunc/_myweb
+#+end_src
+
+Without =-i= or =-o= the code is printed.  An existing file is only
+overwritten with =-f=.  For zsh, put =fpath+=~/.zfunc= before =compinit= in
+=~/.zshrc=.
+
 * Version stamps
 
 A ~version.txt~ holds ~git describe~ of the last commit that touched what it

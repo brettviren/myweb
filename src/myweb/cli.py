@@ -39,6 +39,7 @@ from . import (
     talkwork as talkworking,
     vcs,
 )
+from .completions import add_completions
 from .config import Config, ConfigError, load
 
 CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"], "max_content_width": 96}
@@ -88,11 +89,16 @@ def cli(ctx: click.Context, config_path: Path | None, site: Path | None) -> None
     dataset.  Taxa and deployment targets are configured in the site's
     myweb.toml.
     """
+    if ctx.invoked_subcommand == "completions":
+        return  # needs no config or site, so works even when they are broken
     try:
         # Syncing may be about to fetch the site, so does not need it.
         ctx.obj = load(config_path, site, need_site=ctx.invoked_subcommand != "sync")
     except ConfigError as err:
         fail(err)
+
+
+add_completions(cli, "myweb")
 
 
 def _date(ctx, param, value):
