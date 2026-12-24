@@ -39,6 +39,26 @@ from . import (
     talkwork as talkworking,
     vcs,
 )
+from .completers import (
+    TypedPath,
+    complete_access,
+    complete_candidate,
+    complete_columns,
+    complete_dataset,
+    complete_domain,
+    complete_item,
+    complete_items,
+    complete_new_domain,
+    complete_new_tag,
+    complete_org_item,
+    complete_peer,
+    complete_ready,
+    complete_tag,
+    complete_target,
+    complete_taxon,
+    complete_title,
+    complete_what,
+)
 from .completions import add_completions
 from .config import Config, ConfigError, load
 
@@ -72,12 +92,12 @@ def fail(err: Exception) -> None:
 @click.group(context_settings=CONTEXT_SETTINGS, no_args_is_help=True)
 @click.option(
     "-c", "--config", "config_path",
-    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    type=TypedPath(exists=True, dir_okay=False, path_type=Path),
     help="User configuration file instead of ~/.config/myweb/config.toml.",
 )
 @click.option(
     "-s", "--site",
-    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    type=TypedPath(exists=True, file_okay=False, path_type=Path),
     help="The site dataset, overriding MYWEB_SITE and the config.",
 )
 @click.version_option(__version__, "-V", "--version")
@@ -112,7 +132,7 @@ def _date(ctx, param, value):
 
 def _text(ctx, param, value):
     """An option's text, read from stdin if it is "-"."""
-    return sys.stdin.read().strip() if value == "-" else value
+    return sys.stdin.read().strip() if value == "-" and not ctx.resilient_parsing else value
 
 
 def _options(*options):
@@ -126,13 +146,14 @@ def _options(*options):
 
 #: Where to look for the items named on the command line.
 where_options = _options(
-    click.option("-x", "--taxon", help="Look only in this taxon, singular or plural."),
-    click.option("-D", "--domain", default=None,
+    click.option("-x", "--taxon", shell_complete=complete_taxon, help="Look only in this taxon, singular or plural."),
+    click.option("-D", "--domain", default=None, shell_complete=complete_domain,
                  help="Look only in this domain, the top directory of a talk or of a nested artifact or doc."),
 )
 #: Which items to show.
-domain_option = click.option("-D", "--domain", help="Only items in this domain, the top directory of a talk or of a "
-                                                    "nested artifact or doc.")
+domain_option = click.option("-D", "--domain", shell_complete=complete_domain,
+                             help="Only items in this domain, the top directory of a talk or of a "
+                                  "nested artifact or doc.")
 #: The attributes "create" and "edit" can give an item.
 summary_option = click.option("--summary", callback=_text,
                               help='A sentence or two for listings and search; "-" reads it from stdin.')
@@ -142,7 +163,8 @@ access_options = _options(
     click.option("--visibility", type=click.Choice(fileitems.VISIBILITIES),
                  help="Whether the item is listed (public), only reachable by its URL (unlisted) "
                       "or behind a password (protected)."),
-    click.option("--access", help="The access realm of a protected item: one of the realms of the targets that get it."),
+    click.option("--access", shell_complete=complete_access,
+                 help="The access realm of a protected item: one of the realms of the targets that get it."),
 )
 commit_option = click.option("--commit", is_flag=True, help='Then commit it, as "myweb commit" does.')
 
@@ -175,14 +197,14 @@ def _open(cfg: Config, path: Path) -> None:
 
 
 @cli.command(no_args_is_help=True)
-@click.argument("taxon")
-@click.argument("title", metavar="TITLE|FILE")
-@click.option("-t", "--tag", "tags", multiple=True,
+@click.argument("taxon", shell_complete=complete_taxon)
+@click.argument("title", metavar="TITLE|FILE", shell_complete=complete_title)
+@click.option("-t", "--tag", "tags", multiple=True, shell_complete=complete_new_tag,
               help="A tag (a talk's keyword), listed in the tags taxonomy; may repeat.")
 @click.option("--slug",
               help="The item's directory name, its last path part, instead of one made from the title "
                    "or file name.")
-@click.option("-D", "--domain", default="",
+@click.option("-D", "--domain", default="", shell_complete=complete_new_domain,
               help="Put the item in this top directory of the taxon, whose settings ([<taxon>.group.<domain>] "
                    "of myweb.toml) are its defaults.  Needed by a talk, optional for an artifact or doc.")
 @click.option("-d", "--date", "date_opt", callback=_date, metavar="YYYY-MM-DD",
@@ -282,9 +304,9 @@ def _choose(found: list[itemediting.Item]) -> itemediting.Item:
 
 
 @cli.command(no_args_is_help=True)
-@click.argument("item")
+@click.argument("item", shell_complete=complete_items)
 @where_options
-@click.option("-w", "--what",
+@click.option("-w", "--what", shell_complete=complete_what,
               help="What of ITEM to edit: its metadata (the default), its source, or a path or glob relative to "
                    "its directory.")
 @click.option("--no-browser", is_flag=True, help="Do not open a browser on the preview of an org item.")
@@ -292,7 +314,8 @@ def _choose(found: list[itemediting.Item]) -> itemediting.Item:
 @click.option("--subtitle", help="Of a talk.")
 @click.option("-d", "--date", "date_opt", callback=_date, metavar="YYYY-MM-DD", help="Not of a talk, whose path has it.")
 @click.option("--author", "authors", multiple=True, help="An author of a doc or talk, may repeat; replaces them all.")
-@click.option("-t", "--tag", "tags", multiple=True, help="A tag (a talk's keyword), may repeat; replaces them all.")
+@click.option("-t", "--tag", "tags", multiple=True, shell_complete=complete_new_tag,
+              help="A tag (a talk's keyword), may repeat; replaces them all.")
 @summary_option
 @click.option("--venue", help="Where a talk was given.")
 @click.option("--url", "event_url", help="The web page of a talk's event.")
@@ -372,14 +395,16 @@ def edit(cfg: Config, item, taxon, domain, what, no_browser, date_opt, authors, 
 
 
 @cli.command("list")
-@click.argument("patterns", metavar="[PATTERN]...", nargs=-1)
+@click.argument("patterns", metavar="[PATTERN]...", nargs=-1, shell_complete=complete_items)
 @click.option("-a", "--all", "every", is_flag=True, help="List all items.")
-@click.option("-x", "--taxon", "taxa", multiple=True, help="Only items of this taxon, singular or plural; may repeat.")
+@click.option("-x", "--taxon", "taxa", multiple=True, shell_complete=complete_taxon,
+              help="Only items of this taxon, singular or plural; may repeat.")
 @domain_option
-@click.option("-t", "--tag", "tags", multiple=True, help="Only items with this tag (a talk's keyword); with all if repeated.")
+@click.option("-t", "--tag", "tags", multiple=True, shell_complete=complete_tag,
+              help="Only items with this tag (a talk's keyword); with all if repeated.")
 @click.option("--audience", type=click.Choice(fileitems.AUDIENCES), help="Only items for this audience.")
 @click.option("--visibility", type=click.Choice(fileitems.VISIBILITIES), help="Only items of this visibility.")
-@click.option("--access", help="Only items protected in this access realm.")
+@click.option("--access", shell_complete=complete_access, help="Only items protected in this access realm.")
 @click.option("--draft/--no-draft", default=None, help="Only drafts, or none.")
 @click.option("--since", callback=_date, metavar="YYYY-MM-DD", help="Only items dated then or later.")
 @click.option("--until", callback=_date, metavar="YYYY-MM-DD", help="Only items dated then or earlier.")
@@ -387,8 +412,9 @@ def edit(cfg: Config, item, taxon, domain, what, no_browser, date_opt, authors, 
 @click.option("-r", "--reverse", is_flag=True, help="Reverse the order.")
 @click.option("-l", "--limit", type=click.IntRange(min=1), help="At most this many items (of each group).")
 @click.option("-g", "--group", type=click.Choice(list(listing.GROUPS)), help="Under headings by this, with counts.")
-@click.option("-c", "--columns", help='Columns of the table, comma separated; starting with "+", add to the default.  '
-                                      f'Any of {", ".join(listing.COLUMNS)}.')
+@click.option("-c", "--columns", shell_complete=complete_columns,
+              help='Columns of the table, comma separated; starting with "+", add to the default.  '
+                   f'Any of {", ".join(listing.COLUMNS)}.')
 @click.option("-f", "--format", "fmt", type=click.Choice(listing.FORMATS), default="table", show_default=True,
               help="A table, only the names or paths, JSON with every column, or an org list of links.")
 @click.option("--version", "versions", is_flag=True, help="Show versions and the state of version.txt stamps, "
@@ -443,8 +469,8 @@ def list_(cfg: Config, patterns, every, sort, reverse, limit, group, columns, fm
 
 
 @cli.command()
-@click.option("-t", "--tag", help="Only items with this tag (a talk's keyword).")
-@click.option("-x", "--taxon", "taxa", multiple=True,
+@click.option("-t", "--tag", shell_complete=complete_tag, help="Only items with this tag (a talk's keyword).")
+@click.option("-x", "--taxon", "taxa", multiple=True, shell_complete=complete_taxon,
               help="Only items of this taxon (a taxon of the site, talks, artifacts or docs), may repeat.")
 @domain_option
 @click.option("-a", "--all", "every", is_flag=True, help="All items, not only drafts.")
@@ -472,7 +498,7 @@ def status(cfg: Config, tag, taxa, domain, every, uncommitted):
 
 
 @cli.command()
-@click.argument("items", nargs=-1)
+@click.argument("items", nargs=-1, shell_complete=complete_item)
 @click.option("-a", "--all", "every", is_flag=True,
               help="Commit every change of the site and talks datasets, not only of ITEMS.")
 @where_options
@@ -506,7 +532,7 @@ def commit(cfg: Config, items, every, taxon, domain, message, dry_run):
 
 
 @cli.command(no_args_is_help=True)
-@click.argument("items", nargs=-1)
+@click.argument("items", nargs=-1, shell_complete=complete_item)
 @click.option("-a", "--all", "every", is_flag=True,
               help="Every item, or those of -x and -D, less org items and talks that are up to date.")
 @where_options
@@ -544,7 +570,7 @@ def refresh(cfg: Config, items, every, taxon, domain, dry_run, commit):
 
 
 @cli.command(no_args_is_help=True)
-@click.argument("item")
+@click.argument("item", shell_complete=complete_item)
 @where_options
 @click.option("--from", "src", type=click.Path(exists=True, path_type=Path),
               help="Where it is now, if it moved: a file or directory.")
@@ -572,9 +598,9 @@ def pull(cfg: Config, item, taxon, domain, src, commit):
 
 
 @cli.command(no_args_is_help=True)
-@click.argument("item")
+@click.argument("item", shell_complete=complete_org_item)
 @where_options
-@click.option("--target", "target_name", default="local", show_default=True)
+@click.option("--target", "target_name", default="local", show_default=True, shell_complete=complete_target)
 @pass_config
 def check(cfg: Config, item, taxon, domain, target_name):
     """Export and build ITEM to a check stage, then check it for problems.
@@ -593,7 +619,7 @@ def check(cfg: Config, item, taxon, domain, target_name):
 
 
 @cli.command(no_args_is_help=True)
-@click.argument("items", nargs=-1)
+@click.argument("items", nargs=-1, shell_complete=complete_org_item)
 @click.option("-a", "--all", "every", is_flag=True, help="Every org item, or those of -x and -D.")
 @where_options
 @click.option("-n", "--dry-run", is_flag=True, help="Only say what would change.")
@@ -628,9 +654,10 @@ def ids(cfg: Config, items, every, taxon, domain, dry_run, commit):
 
 
 @cli.command(no_args_is_help=True)
-@click.argument("item")
+@click.argument("item", shell_complete=complete_item)
 @where_options
-@click.option("--target", "targets", multiple=True, help="Deploy to this target, may repeat.  Default from config.")
+@click.option("--target", "targets", multiple=True, shell_complete=complete_target,
+              help="Deploy to this target, may repeat.  Default from config.")
 @click.option("--no-commit", is_flag=True, help="Do not save, stamp or tag.")
 @click.option("--no-deploy", is_flag=True, help="Do not build and deploy.")
 @pass_config
@@ -675,7 +702,7 @@ def _report(result: deploy.Result, quiet: bool) -> None:
 
 
 @cli.command()
-@click.argument("target_name", default="local")
+@click.argument("target_name", default="local", shell_complete=complete_target)
 @click.option("--drafts", is_flag=True, help="Include drafts.")
 @click.option("--no-export", is_flag=True, help="Do not export stale ox-hugo items first.")
 @click.option("-q", "--quiet", is_flag=True)
@@ -690,7 +717,7 @@ def build(cfg: Config, target_name, drafts, no_export, quiet):
 
 
 @cli.command("deploy", no_args_is_help=True)
-@click.argument("target_names", nargs=-1)
+@click.argument("target_names", nargs=-1, shell_complete=complete_target)
 @click.option("-a", "--all", "every", is_flag=True, help="Deploy the configured publish_targets.")
 @click.option("--dest", type=click.Path(file_okay=False, path_type=Path), help="Local directory instead of the target's dest.")
 @click.option("--rsync", "remote", help="rsync destination (host:path) instead of the target's.")
@@ -760,9 +787,10 @@ def _sync_report(peer: syncing.Peer, res: syncing.Result, quiet: bool) -> None:
 
 
 @cli.command("sync")
-@click.argument("peers", nargs=-1)
+@click.argument("peers", nargs=-1, shell_complete=complete_peer)
 @click.option("--content/--no-content", default=None, help="Exchange annexed file content, not only history.  Default yes.")
-@click.option("--dataset", "datasets", multiple=True, help='Only this dataset, eg talks, "." for the top; may repeat.')
+@click.option("--dataset", "datasets", multiple=True, shell_complete=complete_dataset,
+              help='Only this dataset, eg talks, "." for the top; may repeat.')
 @click.option("--pull", "pull_only", is_flag=True, help="Only take in what the peers have.")
 @click.option("--push", "push_only", is_flag=True, help="Only send what we have.")
 @click.option("--commit/--no-commit", default=None, help="First commit local changes.  Default yes.")
@@ -838,7 +866,7 @@ def _install_sync(method, when, dry_run, force, unitdir, cfg: Config) -> None:
 
 @cli.command(no_args_is_help=True)
 @click.argument("method", type=click.Choice(["systemd", "cron", "git"]))
-@click.option("--target", "target_name", default="local", show_default=True)
+@click.option("--target", "target_name", default="local", show_default=True, shell_complete=complete_target)
 @click.option("--sync", "for_sync", is_flag=True, help="Install the sync with peers, instead of a deploy, by systemd or cron.")
 @click.option("--when", help="systemd OnCalendar or cron schedule.  Default hourly, nightly for --sync.")
 @click.option("-n", "--dry-run", is_flag=True, help="Only print what would be installed.")
@@ -907,7 +935,7 @@ def migrate():
     """
 
 
-taxa_option = click.option("-x", "--taxon", "taxa", multiple=True,
+taxa_option = click.option("-x", "--taxon", "taxa", multiple=True, shell_complete=complete_taxon,
                            help="The taxon migrated to, singular or plural; may repeat.  Default all with an old tree.")
 migrate_commit_option = click.option("--commit", is_flag=True, help="Then commit the items and the state.")
 
@@ -958,7 +986,8 @@ def migrate_todo(cfg: Config, taxa, paths):
 
 
 @migrate.command("fields", no_args_is_help=True)
-@click.option("-x", "--taxon", required=True, help="The taxon migrated to, singular or plural.")
+@click.option("-x", "--taxon", required=True, shell_complete=complete_taxon,
+              help="The taxon migrated to, singular or plural.")
 @pass_config
 def migrate_fields(cfg: Config, taxon):
     """Describe the fields of a review."""
@@ -970,7 +999,7 @@ def migrate_fields(cfg: Config, taxon):
 
 
 @migrate.command("run")
-@click.argument("ids", nargs=-1)
+@click.argument("ids", nargs=-1, shell_complete=complete_ready)
 @taxa_option
 @click.option("--redo", is_flag=True, help="Migrate again those already migrated.")
 @click.option("-n", "--dry-run", is_flag=True, help="Only say what would be migrated.")
@@ -998,7 +1027,7 @@ def migrate_run(cfg: Config, ids, taxa, redo, dry_run, commit):
 
 
 @migrate.command("resolve", no_args_is_help=True)
-@click.argument("ids", nargs=-1, required=True)
+@click.argument("ids", nargs=-1, required=True, shell_complete=complete_candidate)
 @taxa_option
 @click.option("--accept", "action", flag_value="accept", help="Migrate despite the problems.")
 @click.option("--reject", "action", flag_value="reject", help="Never migrate.")
@@ -1008,7 +1037,8 @@ def migrate_run(cfg: Config, ids, taxa, redo, dry_run, commit):
 @click.option("-d", "--date", "date_", default="", metavar="YYYY-MM-DD", help="Date to use.")
 @click.option("--slug", default="", help="The item's directory name to use.")
 @click.option("--remove", is_flag=True, help="With --reject or --material, remove an item already migrated.")
-@click.option("--access", "realm", default="", help="Protect it in this access realm.")
+@click.option("--access", "realm", default="", shell_complete=complete_access,
+              help="Protect it in this access realm.")
 @click.option("--run/--no-run", default=True, show_default=True, help="Migrate what this makes ready.")
 @pass_config
 def migrate_resolve(cfg: Config, ids, taxa, action, message, date_, slug, remove, realm, run):

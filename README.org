@@ -508,6 +508,13 @@ Without =-i= or =-o= the code is printed.  An existing file is only
 overwritten with =-f=.  For zsh, put =fpath+=~/.zfunc= before =compinit= in
 =~/.zshrc=.
 
+Besides commands and options, this completes items, taxa, domains, tags, access
+realms, targets, list columns, the files of the item for ~edit -w~, sync peers and
+datasets, and candidates for ~migrate run~ and ~resolve~.  They are looked up at
+each TAB, for the taxon and domain given before.  An item completes by its slug,
+or by a longer name if several have that slug.  At most 200 values are offered
+(of talks the newest, of tags the most used) and none with a space.
+
 * Version stamps
 
 A ~version.txt~ holds ~git describe~ of the last commit that touched what it
