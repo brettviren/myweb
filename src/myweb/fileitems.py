@@ -21,11 +21,10 @@ from typing import Callable
 
 from . import tomlwrite
 from .access import defaults
+from .choices import AUDIENCES, VISIBILITIES
 from .config import Config
 from .orgmeta import Meta
 
-AUDIENCES = ("both", "personal", "work")
-VISIBILITIES = ("public", "unlisted", "protected")
 DEFAULTS = {"audience": "both", "visibility": "public", "access": "", "draft": False}
 
 

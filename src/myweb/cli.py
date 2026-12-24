@@ -5,40 +5,13 @@ Argument parsing, output and exit only.  The work is in the other modules.
 
 from __future__ import annotations
 
-import json
-import subprocess
 import sys
 from datetime import date
 from pathlib import Path
 
 import click
 
-from . import (
-    __version__,
-    agenda,
-    artifacts as artifacting,
-    authoring,
-    check as checking,
-    commit as committing,
-    deploy,
-    editor as editing,
-    fileitems,
-    export as exporting,
-    hugo,
-    importers,
-    install as installing,
-    itemedit as itemediting,
-    listing,
-    migration,
-    refresh as refreshing,
-    server,
-    siteindex,
-    status as statusing,
-    sync as syncing,
-    talkpages,
-    talkwork as talkworking,
-    vcs,
-)
+from . import __version__, choices
 from .completers import (
     TypedPath,
     complete_access,
@@ -61,25 +34,56 @@ from .completers import (
 )
 from .completions import add_completions
 from .config import Config, ConfigError, load
+from .lazy import lazy
+
+agenda = lazy("agenda")
+artifacting = lazy("artifacts")
+authoring = lazy("authoring")
+checking = lazy("check")
+committing = lazy("commit")
+deploy = lazy("deploy")
+editing = lazy("editor")
+fileitems = lazy("fileitems")
+exporting = lazy("export")
+hugo = lazy("hugo")
+importers = lazy("importers")
+installing = lazy("install")
+itemediting = lazy("itemedit")
+listing = lazy("listing")
+migration = lazy("migration")
+refreshing = lazy("refresh")
+server = lazy("server")
+siteindex = lazy("siteindex")
+statusing = lazy("status")
+syncing = lazy("sync")
+talkpages = lazy("talkpages")
+talkworking = lazy("talkwork")
+vcs = lazy("vcs")
 
 CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"], "max_content_width": 96}
-ERRORS = (
-    ConfigError,
-    exporting.ExportError,
-    hugo.HugoError,
-    deploy.DeployError,
-    siteindex.SearchError,
-    migration.MigrationError,
-    talkpages.TalkError,
-    editing.EditorError,
-    itemediting.ItemEditError,
-    syncing.SyncError,
-    talkworking.TalkWorkError,
-    artifacting.ArtifactError,
-    fileitems.ItemError,
-    vcs.VcsError,
-    FileExistsError,
-)
+
+
+def errors() -> tuple[type[Exception], ...]:
+    """What the commands report without a traceback.  Looking these up loads
+    their modules, which "except errors()" does only when something is raised."""
+    return (
+        ConfigError,
+        exporting.ExportError,
+        hugo.HugoError,
+        deploy.DeployError,
+        siteindex.SearchError,
+        migration.MigrationError,
+        talkpages.TalkError,
+        editing.EditorError,
+        itemediting.ItemEditError,
+        syncing.SyncError,
+        talkworking.TalkWorkError,
+        artifacting.ArtifactError,
+        fileitems.ItemError,
+        vcs.VcsError,
+        FileExistsError,
+    )
+
 
 pass_config = click.make_pass_decorator(Config)
 
@@ -158,9 +162,9 @@ domain_option = click.option("-D", "--domain", shell_complete=complete_domain,
 summary_option = click.option("--summary", callback=_text,
                               help='A sentence or two for listings and search; "-" reads it from stdin.')
 access_options = _options(
-    click.option("--audience", type=click.Choice(fileitems.AUDIENCES),
+    click.option("--audience", type=click.Choice(choices.AUDIENCES),
                  help="Which targets get the item: those for work, personal or both."),
-    click.option("--visibility", type=click.Choice(fileitems.VISIBILITIES),
+    click.option("--visibility", type=click.Choice(choices.VISIBILITIES),
                  help="Whether the item is listed (public), only reachable by its URL (unlisted) "
                       "or behind a password (protected)."),
     click.option("--access", shell_complete=complete_access,
@@ -174,7 +178,7 @@ def _commit(cfg: Config, items: list[itemediting.Item], message: str) -> None:
         click.echo(f"committed: {committing.commit(p, message)}")
 
 
-FILE_KINDS = tuple(authoring.FILE_KINDS)
+FILE_KINDS = choices.FILE_KINDS
 #: The kinds of item each option of "myweb create" is for, if not all.
 NEW_ONLY = {
     "--deadline": ("bundle",),
@@ -246,7 +250,7 @@ def create(cfg: Config, taxon, title, tags, slug, domain, date_opt, title_opt, s
     """
     try:
         taxon, kind = authoring.kind_of(cfg, taxon)
-    except ERRORS as err:
+    except errors() as err:
         fail(err)
     given = {"--deadline": deadline, "--message": message, "--title": title_opt,
              "--author": authors, "--audience": audience, "--visibility": visibility, "--access": access,
@@ -277,7 +281,7 @@ def create(cfg: Config, taxon, title, tags, slug, domain, date_opt, title_opt, s
                   "draft": draft}
         attrs = {k: v for k, v in attrs.items() if v not in (None, [], False)}
         click.echo(authoring.new_file(cfg, kind, Path(title), attrs, slug, domain, not no_edit))
-    except ERRORS as err:
+    except errors() as err:
         fail(err)
 
 
@@ -370,11 +374,13 @@ def edit(cfg: Config, item, taxon, domain, what, no_browser, date_opt, authors, 
         preview = found.bundle is not None and found.bundle.source in files
         if preview:
             url = server.ensure(cfg) + found.bundle.url_path
-    except ERRORS as err:
+    except errors() as err:
         fail(err)
     if preview:
         click.echo(url)
         if not no_browser:
+            import subprocess  # here, as it slows each TAB
+
             subprocess.Popen([cfg.browser, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         still_open = False
@@ -390,7 +396,7 @@ def edit(cfg: Config, item, taxon, domain, what, no_browser, date_opt, authors, 
             click.echo(f"note: not committed as Emacs has it open, later: myweb commit {found.name}", err=True)
         elif commit:
             _commit(cfg, [found], f"myweb edit: {found.name}")
-    except ERRORS as err:
+    except errors() as err:
         fail(err)
 
 
@@ -402,20 +408,20 @@ def edit(cfg: Config, item, taxon, domain, what, no_browser, date_opt, authors, 
 @domain_option
 @click.option("-t", "--tag", "tags", multiple=True, shell_complete=complete_tag,
               help="Only items with this tag (a talk's keyword); with all if repeated.")
-@click.option("--audience", type=click.Choice(fileitems.AUDIENCES), help="Only items for this audience.")
-@click.option("--visibility", type=click.Choice(fileitems.VISIBILITIES), help="Only items of this visibility.")
+@click.option("--audience", type=click.Choice(choices.AUDIENCES), help="Only items for this audience.")
+@click.option("--visibility", type=click.Choice(choices.VISIBILITIES), help="Only items of this visibility.")
 @click.option("--access", shell_complete=complete_access, help="Only items protected in this access realm.")
 @click.option("--draft/--no-draft", default=None, help="Only drafts, or none.")
 @click.option("--since", callback=_date, metavar="YYYY-MM-DD", help="Only items dated then or later.")
 @click.option("--until", callback=_date, metavar="YYYY-MM-DD", help="Only items dated then or earlier.")
-@click.option("-s", "--sort", type=click.Choice(list(listing.SORTS)), help="Order by this.  Default name.")
+@click.option("-s", "--sort", type=click.Choice(choices.SORTS), help="Order by this.  Default name.")
 @click.option("-r", "--reverse", is_flag=True, help="Reverse the order.")
 @click.option("-l", "--limit", type=click.IntRange(min=1), help="At most this many items (of each group).")
-@click.option("-g", "--group", type=click.Choice(list(listing.GROUPS)), help="Under headings by this, with counts.")
+@click.option("-g", "--group", type=click.Choice(choices.GROUPS), help="Under headings by this, with counts.")
 @click.option("-c", "--columns", shell_complete=complete_columns,
               help='Columns of the table, comma separated; starting with "+", add to the default.  '
-                   f'Any of {", ".join(listing.COLUMNS)}.')
-@click.option("-f", "--format", "fmt", type=click.Choice(listing.FORMATS), default="table", show_default=True,
+                   f'Any of {", ".join(choices.COLUMNS)}.')
+@click.option("-f", "--format", "fmt", type=click.Choice(choices.FORMATS), default="table", show_default=True,
               help="A table, only the names or paths, JSON with every column, or an org list of links.")
 @click.option("--version", "versions", is_flag=True, help="Show versions and the state of version.txt stamps, "
                                                           "of the site too if listing all of it.")
@@ -440,7 +446,7 @@ def list_(cfg: Config, patterns, every, sort, reverse, limit, group, columns, fm
     if all(given.get_parameter_source(p.name) == click.core.ParameterSource.DEFAULT for p in given.command.params):
         try:
             click.echo("\n".join(listing.overview(cfg)))
-        except ERRORS as err:
+        except errors() as err:
             fail(err)
         return
     if stamp and not versions:
@@ -462,7 +468,7 @@ def list_(cfg: Config, patterns, every, sort, reverse, limit, group, columns, fm
         if versions and fmt == "table" and want == listing.Filter() and limit is None:
             found, state = listing.site_version(cfg, stamp)
             click.echo(f"site: {state} {found}")
-    except ERRORS as err:
+    except errors() as err:
         fail(err)
     if not rows:
         click.echo("no items", err=True)
@@ -487,7 +493,7 @@ def status(cfg: Config, tag, taxa, domain, every, uncommitted):
     """
     try:
         rows = statusing.rows(cfg, list(taxa) or None, tag, drafts_only=not (every or uncommitted), domain=domain)
-    except ERRORS as err:
+    except errors() as err:
         fail(err)
     if uncommitted:
         rows = [r for r in rows if r.uncommitted]
@@ -527,7 +533,7 @@ def commit(cfg: Config, items, every, taxon, domain, message, dry_run):
                 click.echo(f"  {f.relative_to(p.repo)}")
             if not dry_run:
                 click.echo(f"  committed: {committing.commit(p, message)}")
-    except ERRORS as err:
+    except errors() as err:
         fail(err)
 
 
@@ -565,7 +571,7 @@ def refresh(cfg: Config, items, every, taxon, domain, dry_run, commit):
                 click.echo(f"{res.item.name}: unchanged")
         if commit and not dry_run and (changed := [r.item for r in done if r.changed]):
             _commit(cfg, changed, "")
-    except ERRORS as err:
+    except errors() as err:
         fail(err)
 
 
@@ -593,7 +599,7 @@ def pull(cfg: Config, item, taxon, domain, src, commit):
                 _commit(cfg, [found], f"myweb pull: {name}")
             else:  # it may have moved, and the state changed
                 migration.commit(importers.state(cfg, found.taxon), f"myweb pull: {came} into {name}")
-    except ERRORS as err:
+    except errors() as err:
         fail(err)
 
 
@@ -611,7 +617,7 @@ def check(cfg: Config, item, taxon, domain, target_name):
     try:
         bundle = itemediting.find(cfg, item, taxon, domain, org=True).bundle
         report = checking.check(cfg, bundle, cfg.target(target_name))
-    except ERRORS as err:
+    except errors() as err:
         fail(err)
     checking.save(report)
     click.echo(report.text(), nl=False)
@@ -649,7 +655,7 @@ def ids(cfg: Config, items, every, taxon, domain, dry_run, commit):
                 changed.append(bundle.source)
         if commit and changed and not dry_run:
             vcs.save(cfg.site, "headline CUSTOM_IDs", changed)
-    except ERRORS as err:
+    except errors() as err:
         fail(err)
 
 
@@ -672,7 +678,7 @@ def publish(cfg: Config, item, taxon, domain, targets, no_commit, no_deploy):
     try:
         found = itemediting.find(cfg, item, taxon, domain)
         done = authoring.publish(cfg, found, list(targets), not no_commit, not no_deploy)
-    except ERRORS as err:
+    except errors() as err:
         fail(err)
     click.echo(f"published {found.name}")
     if done.tag:
@@ -711,7 +717,7 @@ def build(cfg: Config, target_name, drafts, no_export, quiet):
     """Build TARGET (default local) to its stage and check it, deploying nothing."""
     try:
         result = deploy.build(cfg, cfg.target(target_name), drafts=drafts, do_export=not no_export)
-    except ERRORS as err:
+    except errors() as err:
         fail(err)
     _report(result, quiet)
 
@@ -743,7 +749,7 @@ def deploy_(cfg: Config, target_names, every, dest, remote, drafts, no_export, q
             deploy.ship(cfg, result, dest, remote)
             for where in result.synced:
                 click.echo(f"deployed {target.name} to {where}")
-    except ERRORS as err:
+    except errors() as err:
         fail(err)
 
 
@@ -752,6 +758,8 @@ def deploy_(cfg: Config, target_names, every, dest, remote, drafts, no_export, q
 @pass_config
 def search(cfg: Config, args):
     """Search the site source, passing ARGS to the configured search command."""
+    import subprocess
+
     sys.exit(subprocess.call([*cfg.search, *args]))
 
 
@@ -794,7 +802,7 @@ def _sync_report(peer: syncing.Peer, res: syncing.Result, quiet: bool) -> None:
 @click.option("--pull", "pull_only", is_flag=True, help="Only take in what the peers have.")
 @click.option("--push", "push_only", is_flag=True, help="Only send what we have.")
 @click.option("--commit/--no-commit", default=None, help="First commit local changes.  Default yes.")
-@click.option("--on-conflict", type=click.Choice(syncing.CONFLICT_POLICIES),
+@click.option("--on-conflict", type=click.Choice(choices.CONFLICT_POLICIES),
               help="For a merge that conflicts: abort it (default), or take our side or theirs.")
 @click.option("--clone", is_flag=True, help="First make the datasets we lack from the peer's.")
 @click.option("-n", "--dry-run", is_flag=True, help="Only say what would be done.")
@@ -829,7 +837,7 @@ def sync_(cfg: Config, peers, content, datasets, pull_only, push_only, commit, o
                     shown = peer
                 _sync_report(peer, res, quiet)
                 failed += not res.ok
-    except ERRORS as err:
+    except errors() as err:
         fail(err)
     if failed:
         fail(f"{failed} of the syncs failed")
@@ -858,7 +866,7 @@ def _install_sync(method, when, dry_run, force, unitdir, cfg: Config) -> None:
         for path in installing.write(units, force=force):
             click.echo(f"wrote {path}")
         click.echo("enable with: systemctl --user daemon-reload && systemctl --user enable --now myweb-sync.timer")
-    except ERRORS as err:
+    except errors() as err:
         fail(err)
     except OSError as err:
         fail(f"{err} (use --dry-run to see what to install)")
@@ -910,7 +918,7 @@ def install(cfg: Config, method, target_name, for_sync, when, dry_run, force, un
             name = f"myweb-deploy-{target_name}"
             click.echo(f"enable with: systemctl --user daemon-reload && "
                        f"systemctl --user enable --now {name}.timer {name}.path")
-    except ERRORS as err:
+    except errors() as err:
         fail(err)
     except OSError as err:
         fail(f"{err} (use --dry-run to see what to install)")
@@ -967,7 +975,7 @@ def migrate_scan(cfg: Config, taxa, src):
             migration.write_report(st, inv)
             click.echo(f"{st.kind.taxon}: {len(inv['items'])} candidates, {len(new)} new, {len(changed)} changed, "
                        f"{len(todo)} need review (digests in {st.dir / 'digests'})")
-    except ERRORS as err:
+    except errors() as err:
         fail(err)
 
 
@@ -981,7 +989,7 @@ def migrate_todo(cfg: Config, taxa, paths):
         for st in _states(cfg, taxa):
             for cid in migration.needs_review(st, migration.open_inventory(st)):
                 click.echo(st.digest_path(cid) if paths else cid)
-    except ERRORS as err:
+    except errors() as err:
         fail(err)
 
 
@@ -993,8 +1001,10 @@ def migrate_fields(cfg: Config, taxon):
     """Describe the fields of a review."""
     try:
         kind = importers.kind_of(cfg, itemediting.canonical(cfg, taxon))
-    except ERRORS as err:
+    except errors() as err:
         fail(err)
+    import json
+
     click.echo(json.dumps(kind.review_fields, indent=1))
 
 
@@ -1022,7 +1032,7 @@ def migrate_run(cfg: Config, ids, taxa, redo, dry_run, commit):
             click.echo(f"{st.kind.taxon}: " + (", ".join(f"{n} {s}" for s, n in sorted(counts.items())) or "nothing"))
             if commit and not dry_run:
                 migration.commit(st, f"{st.kind.taxon}: migrate from " + str(root).replace(str(Path.home()), "~"))
-    except ERRORS as err:
+    except errors() as err:
         fail(err)
 
 
@@ -1055,7 +1065,7 @@ def migrate_resolve(cfg: Config, ids, taxa, action, message, date_, slug, remove
                 for cid, status, dest in migration.migrate(st, importers.old_tree(cfg, st), inv, mine):
                     click.echo(f"{cid}: {status}" + (f" -> {st.kind.taxon}/{dest}" if dest else ""))
             migration.write_report(st, inv)
-    except ERRORS as err:
+    except errors() as err:
         fail(err)
 
 
@@ -1067,7 +1077,7 @@ def migrate_report(cfg: Config, taxa):
     try:
         for st in _states(cfg, taxa):
             click.echo(migration.write_report(st, migration.open_inventory(st)))
-    except ERRORS as err:
+    except errors() as err:
         fail(err)
 
 

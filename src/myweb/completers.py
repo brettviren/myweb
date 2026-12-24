@@ -17,8 +17,16 @@ from pathlib import Path
 import click
 from click.shell_completion import CompletionItem
 
-from . import authoring, importers, itemedit, listing, migration, status, sync
+from . import choices
 from .config import Config, ConfigError, load, methods
+from .lazy import lazy
+
+authoring = lazy("authoring")
+importers = lazy("importers")
+itemedit = lazy("itemedit")
+migration = lazy("migration")
+status = lazy("status")
+sync = lazy("sync")
 
 #: At most this many are offered, the first that a completer finds.
 MANY = 200
@@ -152,7 +160,7 @@ def complete_title(ctx: click.Context, param: click.Parameter, incomplete: str) 
         _, kind = authoring.kind_of(_config(ctx), ctx.params["taxon"])
     except Exception:  # as for completer
         return []
-    return [CompletionItem(incomplete, type="file")] if kind in authoring.FILE_KINDS else []
+    return [CompletionItem(incomplete, type="file")] if kind in choices.FILE_KINDS else []
 
 
 def _tag_counts(cfg: Config, taxa: list[str]) -> list[tuple[str, str]]:
@@ -205,7 +213,7 @@ def complete_columns(cfg: Config, ctx, incomplete):
     """The last of comma separated columns."""
     before = re.match(r"\+?(?:.*,)?", incomplete)[0]
     given = before.lstrip("+").split(",")
-    return [(before + c, "") for c in listing.COLUMNS if c not in given]
+    return [(before + c, "") for c in choices.COLUMNS if c not in given]
 
 
 @completer

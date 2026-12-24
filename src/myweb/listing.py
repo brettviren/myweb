@@ -1,7 +1,7 @@
 """Itemized lists of what the taxa hold.
 
 ``select`` picks items, ``arrange`` orders them, ``grouped`` splits them
-under headings and ``render`` shows them in one of FORMATS: a table of
+under headings and ``render`` shows them in one of choices.FORMATS: a table of
 chosen COLUMNS, names, paths, JSON or an org list.  ``overview`` instead
 tells of the taxa themselves.
 """
@@ -18,8 +18,6 @@ from typing import Callable
 from . import itemedit, status, vcs, version
 from .config import Config, ConfigError
 from .status import Row
-
-FORMATS = ("table", "names", "paths", "json", "org")
 
 
 def flags(r: Row) -> str:

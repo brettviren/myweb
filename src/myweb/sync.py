@@ -38,9 +38,9 @@ from pathlib import Path
 from typing import Iterator
 
 from . import vcs
+from .choices import CONFLICT_POLICIES
 from .config import Config, ConfigError, expand, xdg_dir
 
-CONFLICT_POLICIES = ("abort", "ours", "theirs")
 DIRECTIONS = ("both", "pull", "push")
 ROOT = "."
 #: ssh must never wait for a person in an unattended job or on a dead host.
